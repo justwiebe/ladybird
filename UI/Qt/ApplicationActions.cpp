@@ -123,6 +123,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         view_menu->addAction(m_open_next_tab_action);
         view_menu->addAction(m_open_previous_tab_action);
         view_menu->addAction(m_search_tabs_action);
+        view_menu->addAction(m_toggle_pin_tab_action);
         view_menu->addSeparator();
 
         view_menu->addAction(m_toggle_sidebar_action);
@@ -194,6 +195,7 @@ void Application::add_global_application_actions(QWidget& parent)
     parent.addAction(m_open_next_tab_action);
     parent.addAction(m_open_previous_tab_action);
     parent.addAction(m_search_tabs_action);
+    parent.addAction(m_toggle_pin_tab_action);
     parent.addAction(m_move_focus_action);
     parent.addAction(m_open_file_action);
     parent.addAction(m_open_settings_action);
@@ -397,6 +399,19 @@ void Application::create_application_actions(PageOptions const& options)
             window->move_focus_between_chrome_and_page();
     });
     m_move_focus_action->setShortcut(QKeySequence(Qt::Key_F6));
+
+    // In the Arc layout, Ctrl/Cmd+D pins the current tab, or unpins it, as in Arc. Bookmarking keeps the star in the
+    // address field and the Bookmarks menu.
+    m_toggle_pin_tab_action = make_action("&Pin Tab"sv, [this]() {
+        auto* window = active_window_if_any();
+        auto* tab = window ? window->current_tab() : nullptr;
+        if (!tab)
+            return;
+        if (tab->is_pinned())
+            window->unpin_tab(*tab);
+        else
+            window->pin_tab(*tab);
+    });
 
     m_toggle_sidebar_action = make_action("Show Sidebar"sv, [this]() {
         if (auto* window = active_window_if_any())
@@ -828,6 +843,12 @@ void Application::update_vertical_tabs_action() const
     auto* window = active_window_if_any();
 
     m_toggle_sidebar_action->setVisible(tab_settings.vertical_tabs_enabled);
+
+    auto is_arc_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Arc;
+    m_toggle_pin_tab_action->setVisible(is_arc_layout);
+    m_toggle_pin_tab_action->setShortcut(is_arc_layout ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence());
+    auto* tab = window ? window->current_tab() : nullptr;
+    m_toggle_pin_tab_action->setText(tab && tab->is_pinned() ? "Un&pin Tab" : "&Pin Tab");
 
     auto expanded = window ? window->is_sidebar_expanded() : tab_settings.vertical_tabs_expanded;
     m_toggle_sidebar_action->setText(expanded ? "Hide Sidebar" : "Show Sidebar");

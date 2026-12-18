@@ -61,6 +61,15 @@ void Bookmarks::appearance_changed()
 void Bookmarks::tab_settings_changed()
 {
     update_show_bookmarks_bar_actions();
+    update_toggle_bookmark_shortcut();
+}
+
+// In the Arc layout, Ctrl/Cmd+D pins the current tab instead, as in Arc.
+void Bookmarks::update_toggle_bookmark_shortcut()
+{
+    auto const& tab_settings = Application::settings().tab_settings();
+    auto is_arc_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Arc;
+    m_toggle_bookmark_action->setShortcut(is_arc_layout ? QKeySequence() : QKeySequence(Qt::CTRL | Qt::Key_D));
 }
 
 void Bookmarks::create_actions()
@@ -96,7 +105,7 @@ void Bookmarks::create_actions()
     m_toggle_bookmark_action = create_action(m_action_owner, "Toggle Bookmark"sv, []() {
         Application::the().show_bookmark_popover();
     });
-    m_toggle_bookmark_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_D));
+    update_toggle_bookmark_shortcut();
     update_toggle_bookmark_action();
 
     m_bookmark_all_tabs_action = create_action(m_action_owner, "Bookmark All Tabs…"sv, [this]() {

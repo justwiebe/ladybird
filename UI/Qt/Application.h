@@ -469,6 +469,7 @@ private:
     QAction* m_move_focus_action { nullptr };
 
     QAction* m_toggle_sidebar_action { nullptr };
+    QAction* m_toggle_pin_tab_action { nullptr };
     QAction* m_toggle_menu_bar_action { nullptr };
 
     QAction* m_find_in_page_action { nullptr };
