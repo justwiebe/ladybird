@@ -265,9 +265,11 @@ void Application::create_application_actions(PageOptions const& options)
             return;
 
         // The keyboard shortcut never closes a pinned tab: It selects the first unpinned tab instead. Choosing the
-        // menu item still closes the tab.
+        // menu item still closes the tab. In the Arc layout, closing a pinned item unloads it and keeps its row, so the
+        // shortcut does that.
         auto from_keyboard = QGuiApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::MetaModifier);
-        if (tab->is_pinned() && from_keyboard) {
+        auto unloads_instead = active_window_if_any()->tab_is_pinned_item(*tab);
+        if (tab->is_pinned() && from_keyboard && !unloads_instead) {
             active_window_if_any()->activate_first_unpinned_tab();
             return;
         }

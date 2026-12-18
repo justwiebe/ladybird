@@ -22,6 +22,7 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/ProcessSnapshot.h>
+#include <LibWebView/SidebarStore.h>
 #include <LibWebView/UpdateCheck.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/HubConnection.h>
@@ -108,6 +109,10 @@ public:
 
     // The windows and tabs of each kind of window, which this run keeps for the next one unless they are private.
     static SessionStore& session_store(WebView::IsPrivate);
+    // The Arc layout's Favorites and pinned items, which every window that isn't private shows. After changing them,
+    // call sidebar_items_changed() for the windows to show the change.
+    static WebView::SidebarStore& sidebar_store() { return *s_the->m_sidebar_store; }
+    void sidebar_items_changed();
 
     // Browsing history and the favicons it, the bookmarks and the open tabs show. Private windows keep no history.
     static WebView::HistoryStore& history_store() { return *s_the->m_history_store; }
@@ -411,6 +416,7 @@ private:
     OwnPtr<SoftwareUpdater> m_software_updater;
 #endif
     OwnPtr<SessionStore> m_session_store;
+    OwnPtr<WebView::SidebarStore> m_sidebar_store;
     OwnPtr<SessionStore> m_private_session_store;
     OwnPtr<WebView::FaviconStore> m_favicon_store;
     OwnPtr<WebView::FaviconStore> m_private_favicon_store;

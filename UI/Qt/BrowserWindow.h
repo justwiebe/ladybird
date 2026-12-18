@@ -32,6 +32,7 @@
 #include <QPushButton>
 
 class QIcon;
+class QMenu;
 class QPropertyAnimation;
 class QTimer;
 class QToolButton;
@@ -215,6 +216,22 @@ public:
     void unpin_tab(Tab&);
     void activate_first_unpinned_tab();
 
+    // The Arc layout's sidebar shows the Favorites and pinned items that the application's sidebar store holds, in
+    // every window that isn't private. A pinned tab shows one of them, and closing it unloads it rather than closing it.
+    bool arc_sidebar_is_active() const;
+    bool tab_is_pinned_item(Tab const&) const;
+    bool tab_is_favorite(Tab const&) const;
+    bool tab_is_away_from_pinned_url(Tab const&) const;
+    bool tab_is_away_from_pinned_site(Tab const&) const;
+    void set_tab_favorite(Tab&, bool);
+    void populate_move_to_folder_menu(Tab&, QMenu&);
+    void go_back_to_pinned_url(Tab&);
+    void set_pinned_url_to_current_page(Tab&);
+    void drop_tab_in_sidebar(Tab&, SidebarDropTarget);
+    void clear_today_tabs();
+    // Shows what the store holds: a tab for each item, in the store's order, and no item for a tab whose item is gone.
+    void sync_with_sidebar_store();
+
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
     Tab& create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation);
@@ -384,6 +401,23 @@ private:
 
     int constrain_insertion_index(int index, bool pinned) const;
     void pinned_state_changed(Tab&);
+
+    bool shows_sidebar_items() const;
+    Optional<WebView::SidebarItem const&> sidebar_item_of(Tab const&) const;
+    void bind_tab_to_sidebar_item(Tab&, Optional<WebView::SidebarItemId>);
+    void pin_tab_in_sidebar(Tab&, WebView::SidebarLocation, Optional<size_t> index);
+    Tab& create_tab_for_sidebar_item(WebView::SidebarItem const&, int index);
+    void unload_pinned_tab(Tab&);
+    void create_sidebar_folder(Optional<WebView::SidebarItemId> parent_folder_id, Tab* tab_to_move);
+    void rename_sidebar_folder(WebView::SidebarItemId);
+    void delete_sidebar_folder(WebView::SidebarItemId);
+    void toggle_sidebar_folder(WebView::SidebarItemId);
+    void show_sidebar_folder_context_menu(WebView::SidebarItemId, QPoint global_position);
+    void show_sidebar_divider_context_menu(QPoint global_position);
+    bool tab_has_close_button(Tab const&) const;
+    QMenu* reset_sidebar_menu();
+    QMenu* m_sidebar_menu { nullptr };
+    bool m_is_syncing_with_sidebar_store { false };
 
     void initialize_tab_buttons(Tab*);
     TabBarButton* create_tab_close_button(Tab&);

@@ -19,6 +19,7 @@
 #include <AK/kmalloc.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Settings.h>
+#include <LibWebView/SidebarStore.h>
 #include <UI/Qt/BookmarksBar.h>
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/PageHost.h>
@@ -80,6 +81,23 @@ struct HorizontalTabEndRoom {
     qreal right { 0 };
 };
 
+// Where a tab dragged within the Arc layout's sidebar lands: among the Favorites, among the pinned items at their top
+// level or in a folder, or among the Today tabs below the divider. The index is the tab's place there, counting the
+// dragged tab in its old place if it stays in the same location.
+struct SidebarDropTarget {
+    enum class Section : u8 {
+        Favorites,
+        Pinned,
+        Today,
+    };
+
+    bool operator==(SidebarDropTarget const&) const = default;
+
+    Section section { Section::Today };
+    Optional<WebView::SidebarItemId> parent_folder_id;
+    size_t index { 0 };
+};
+
 enum class TabLayout : u8 {
     Horizontal,
     VerticalCollapsed,
@@ -132,6 +150,22 @@ public:
     int drop_index_at(QPoint const&) const;
     void update_drop_preview(QPoint const&);
     void hide_drop_preview();
+
+    // In the Arc layout, the sidebar shows the Favorites as a grid of tiles, then the pinned items with their folders,
+    // then a divider with Today's tabs below it. The store gives the folders, and each tab names its item.
+    void set_sidebar_store(WebView::SidebarStore const*);
+    bool shows_sidebar_sections() const;
+    // The store or the tabs' items changed.
+    void sidebar_items_changed();
+
+    Function<void(Tab&, SidebarDropTarget)> on_sidebar_tab_dropped;
+    Function<void(WebView::SidebarItemId)> on_sidebar_folder_toggled;
+    Function<void(WebView::SidebarItemId, QPoint global_position)> on_sidebar_folder_context_menu;
+    Function<void(QPoint global_position)> on_sidebar_divider_context_menu;
+    Function<void()> on_clear_today_tabs;
+    Function<void(Tab&)> on_back_to_pinned_url;
+    // Whether a pinned tab has left the site it was pinned at, so that its row offers to go back.
+    Function<bool(Tab const&)> tab_is_away_from_pinned_site;
 
 private:
     virtual QSize sizeHint() const override;
@@ -224,6 +258,44 @@ private:
     };
     PinnedRegion pinned_region() const;
     PinnedRegion pinned_region_for(int pinned_count) const;
+
+    // The Arc layout's sidebar: the Favorites' tiles, which the pinned region holds, then one row for each pinned tab and
+    // folder that shows, the divider, and the Today tabs. The tops are where they are before scrolling.
+    struct SidebarRow {
+        enum class Kind : u8 {
+            Tab,
+            Folder,
+        };
+        Kind kind { Kind::Tab };
+        int tab_index { -1 };
+        WebView::SidebarItemId item_id { 0 };
+        Optional<WebView::SidebarItemId> parent_folder_id;
+        size_t depth { 0 };
+        int top { 0 };
+        bool is_collapsed { false };
+    };
+    struct SidebarSections {
+        int favorites_count { 0 };
+        int pinned_end { 0 };
+        Vector<SidebarRow> pinned_rows;
+        int divider_top { 0 };
+        int today_top { 0 };
+        int content_height { 0 };
+    };
+    SidebarSections const& sidebar_sections() const;
+    void invalidate_sidebar_sections();
+    Optional<SidebarRow const&> sidebar_row_of_tab(int index) const;
+    QRect sidebar_row_rect(SidebarRow const&) const;
+    QRect sidebar_divider_rect() const;
+    QRect sidebar_clear_button_rect() const;
+    QRect sidebar_back_button_rect(int index) const;
+    Optional<SidebarRow const&> sidebar_folder_at(QPoint) const;
+    Optional<SidebarDropTarget> sidebar_drop_target_at(QPoint, bool incoming) const;
+    void paint_sidebar_sections(QPainter&, QRect const& clip);
+    void paint_sidebar_drop_marker(QPainter&);
+    bool handle_sidebar_press(QMouseEvent*);
+    void update_sidebar_hover(QPoint);
+
     QRect vertical_tab_rect(int index, PinnedRegion const&) const;
     bool pinned_tabs_are_tiles() const;
     int vertical_bar_width() const;
@@ -255,6 +327,12 @@ private:
     int horizontal_tab_min_width_from_preset(int available_width) const;
 
     QPointer<TabWidget> m_tab_widget;
+
+    WebView::SidebarStore const* m_sidebar_store { nullptr };
+    mutable Optional<SidebarSections> m_sidebar_sections;
+    Optional<SidebarDropTarget> m_sidebar_drop_target;
+    Optional<WebView::SidebarItemId> m_hovered_sidebar_folder;
+    bool m_clear_button_hovered { false };
 
     TabLayout m_tab_layout { TabLayout::Horizontal };
     WebView::HorizontalTabMinWidthPreset m_horizontal_tab_min_width_preset { WebView::HorizontalTabMinWidthPreset::Small };
@@ -391,6 +469,7 @@ public:
     void set_sidebar_layout(WebView::SidebarLayout);
     // Brings the Arc layout's hidden sidebar out over the page, as for its address field to take the keyboard.
     void reveal_hidden_sidebar();
+    bool is_arc_layout() const;
     QWidget& page_column() const { return *m_page_column; }
     ExtensionSidePanel* extension_side_panel() const { return m_extension_side_panel; }
     void set_extension_side_panel(ExtensionSidePanel*);
@@ -434,7 +513,6 @@ private:
     QWidget* tab_drag_area_widget() const;
     bool vertical_tabs_effectively_expanded() const;
     friend class SidebarEdgeWatcher;
-    bool is_arc_layout() const;
     bool sidebar_is_hidden() const;
     void sync_arc_layout_state();
     void set_sidebar_hidden(bool);

@@ -129,6 +129,11 @@ static constexpr int PINNED_TAB_COLUMNS = 4;
 static constexpr int HORIZONTAL_PINNED_TAB_WIDTH = 44;
 // The line between the sidebar's pinned tiles and its other tabs, with the room around it.
 static constexpr int PINNED_TABS_SEPARATOR_HEIGHT = 16;
+// The Arc layout's sidebar indents the contents of a folder by this much for each level, and its divider is a row of
+// this height, which holds the Clear button.
+static constexpr int SIDEBAR_FOLDER_INDENT = 14;
+static constexpr int SIDEBAR_DIVIDER_HEIGHT = 24;
+static constexpr int SIDEBAR_CHEVRON_SIZE = 12;
 // Rows in the sidebar are 30 px, a point apart.
 static constexpr int VERTICAL_TAB_HEIGHT = 31;
 static constexpr qreal VERTICAL_TAB_RADIUS = 6;
@@ -861,6 +866,10 @@ TabBar::TabBar(TabWidget* tab_widget)
     setMinimumHeight(HORIZONTAL_TAB_HEIGHT);
     recreate_icons();
 
+    QObject::connect(this, &QTabBar::tabMoved, this, [this] {
+        invalidate_sidebar_sections();
+    });
+
     m_tab_width_unlock_timer = new QTimer(this);
     m_tab_width_unlock_timer->setSingleShot(true);
     m_tab_width_unlock_timer->setInterval(TAB_WIDTH_UNLOCK_DELAY_MS);
@@ -1008,6 +1017,7 @@ void TabBar::set_tab_layout(TabLayout tab_layout)
     m_tab_layout = tab_layout;
     m_scroll_offset = 0;
     m_locked_tab_width = {};
+    invalidate_sidebar_sections();
 
     if (m_tab_layout == TabLayout::Horizontal) {
         setShape(QTabBar::RoundedNorth);
@@ -1078,6 +1088,8 @@ void TabBar::refresh_tab_layout()
 {
     if (m_tab_widget && m_tab_widget->tab_updates_deferred())
         return;
+
+    invalidate_sidebar_sections();
 
     // NB: Qt lays the tabs out only as the bar resizes, but their size can change while the bar's does not, such as when
     //     the sidebar collapses to the width its tab bar had in the open layout.
@@ -1230,6 +1242,7 @@ int TabBar::horizontal_tab_min_width_from_preset(int available_width) const
 
 void TabBar::resizeEvent(QResizeEvent* event)
 {
+    invalidate_sidebar_sections();
     QTabBar::resizeEvent(event);
     set_scroll_offset(m_scroll_offset);
     ensure_tab_visible(currentIndex());
@@ -1239,6 +1252,7 @@ void TabBar::resizeEvent(QResizeEvent* event)
 // A tab moved between windows takes its microphone and camera indicators with it.
 void TabBar::tabInserted(int index)
 {
+    invalidate_sidebar_sections();
     QTabBar::tabInserted(index);
     update_capture_indicators();
     if (m_tab_widget)
@@ -1247,6 +1261,7 @@ void TabBar::tabInserted(int index)
 
 void TabBar::tabRemoved(int index)
 {
+    invalidate_sidebar_sections();
     QTabBar::tabRemoved(index);
     update_capture_indicators();
     if (m_tab_widget)
@@ -1255,6 +1270,7 @@ void TabBar::tabRemoved(int index)
 
 void TabBar::tabLayoutChange()
 {
+    invalidate_sidebar_sections();
     QTabBar::tabLayoutChange();
     if (m_tab_widget && m_tab_widget->tab_updates_deferred())
         return;
@@ -1283,6 +1299,9 @@ Optional<ToolTipContent> TabBar::tooltip_at(QPoint position) const
         return {};
 
     auto* tab = m_tab_widget ? m_tab_widget->tab(hovered_tab) : nullptr;
+
+    if (auto back_button = sidebar_back_button_rect(hovered_tab); !back_button.isEmpty() && back_button.contains(position))
+        return ToolTipContent { .text = QStringLiteral("Back to Pinned URL"), .rect = back_button };
 
     // A title too long for its tab shows in full, with the site, in a tooltip.
     if (tab && m_tabs_with_cut_titles.contains(tab)) {
@@ -1701,7 +1720,9 @@ void TabBar::paintEvent(QPaintEvent*)
         if (m_scroll_offset < max_scroll_offset())
             paint_fade(width() - HORIZONTAL_TAB_STRIP_FADE_WIDTH, true);
     }
-    if (is_vertical && (region.count > 0 || pinned_region_growth > 0)) {
+    if (shows_sidebar_sections()) {
+        paint_sidebar_sections(painter, unpinned_clip);
+    } else if (is_vertical && (region.count > 0 || pinned_region_growth > 0)) {
         auto room_top = VERTICAL_TAB_BAR_END_ROOM + region.height + pinned_region_growth - PINNED_TABS_SEPARATOR_HEIGHT - TAB_CARD_SHAPE_BOTTOM_INSET - (region.scrolls ? m_scroll_offset : 0);
         QRect tabs_rect { vertical_tabs_left(), 0, vertical_bar_width(), VERTICAL_TAB_HEIGHT };
         auto cards_rect = is_collapsed_vertical ? collapsed_vertical_tab_shape_rect(tabs_rect) : tab_card_shape_rect(tabs_rect);
@@ -1714,6 +1735,19 @@ void TabBar::contextMenuEvent(QContextMenuEvent* event)
 {
     if (!m_tab_widget)
         return;
+
+    if (shows_sidebar_sections()) {
+        if (auto folder = sidebar_folder_at(event->pos()); folder.has_value()) {
+            if (on_sidebar_folder_context_menu)
+                on_sidebar_folder_context_menu(folder->item_id, event->globalPos());
+            return;
+        }
+        if (sidebar_divider_rect().contains(event->pos())) {
+            if (on_sidebar_divider_context_menu)
+                on_sidebar_divider_context_menu(event->globalPos());
+            return;
+        }
+    }
 
     auto tab_index = tab_index_at(event->pos());
     if (tab_index < 0) {
@@ -1803,6 +1837,10 @@ bool TabBar::eventFilter(QObject* watched, QEvent* event)
 void TabBar::mousePressEvent(QMouseEvent* event)
 {
     m_wheel_scroll_animation->stop();
+    if (shows_sidebar_sections() && event->button() == Qt::LeftButton && handle_sidebar_press(event)) {
+        event->accept();
+        return;
+    }
     auto pressed_tab = tab_index_at(event->pos());
     m_pressed_tab = (m_tab_widget && pressed_tab >= 0) ? m_tab_widget->tab(pressed_tab) : nullptr;
 
@@ -1835,6 +1873,8 @@ void TabBar::mouseMoveEvent(QMouseEvent* event)
     }
 
     set_hovered_tab_index(tab_index_at(event->pos()));
+    if (shows_sidebar_sections())
+        update_sidebar_hover(event->pos());
 
     if (count() == 0) {
         if (tab_layout() == TabLayout::Horizontal)
@@ -1871,11 +1911,23 @@ void TabBar::leaveEvent(QEvent* event)
         m_tab_width_unlock_timer->start();
 
     set_hovered_tab_index(-1);
+    update_sidebar_hover({ -1, -1 });
     QTabBar::leaveEvent(event);
 }
 
 void TabBar::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_strip_drag_card && event->button() == Qt::LeftButton && shows_sidebar_sections()) {
+        QPointer<Tab> dragged_tab = s_active_tab_dragged_tab;
+        auto target = sidebar_drop_target_at(event->pos(), false);
+        end_strip_drag();
+        clear_drop_preview();
+        if (dragged_tab && target.has_value() && on_sidebar_tab_dropped)
+            on_sidebar_tab_dropped(*dragged_tab, *target);
+        event->accept();
+        return;
+    }
+
     if (m_strip_drag_card && event->button() == Qt::LeftButton) {
         auto dragged_tab = s_active_tab_dragged_tab;
         auto drop_index = drop_index_at(event->pos());
@@ -2036,6 +2088,13 @@ int TabBar::drop_slot_at(QPoint const& position) const
     if (count() == 0)
         return 0;
 
+    // A tab dragged in from another window joins Today's tabs.
+    if (shows_sidebar_sections()) {
+        auto const& sections = sidebar_sections();
+        auto target = sidebar_drop_target_at(position, true);
+        return sections.pinned_end + static_cast<int>(target.has_value() ? target->index : 0);
+    }
+
     // A drag never moves a tab across the boundary between the pinned and unpinned tabs, so only the dragged tab's own
     // group has slots for it. Of those, the slot is the one whose place is nearest.
     auto pinned_count = pinned_tab_count();
@@ -2082,11 +2141,24 @@ int TabBar::drop_index_at(QPoint const& position) const
 
 void TabBar::update_drop_preview(QPoint const& position)
 {
+    // The Arc layout's sidebar marks where the tab lands, rather than moving the other tabs aside.
+    if (shows_sidebar_sections()) {
+        auto target = sidebar_drop_target_at(position, !dragged_tab_index().has_value());
+        if (target != m_sidebar_drop_target) {
+            m_sidebar_drop_target = target;
+            update();
+        }
+        return;
+    }
     set_drop_slot(drop_slot_at(position));
 }
 
 void TabBar::hide_drop_preview()
 {
+    if (m_sidebar_drop_target.has_value()) {
+        m_sidebar_drop_target = {};
+        update();
+    }
     set_drop_slot({});
 }
 
@@ -2107,6 +2179,7 @@ void TabBar::set_drop_slot(Optional<int> slot)
 
 void TabBar::clear_drop_preview()
 {
+    m_sidebar_drop_target = {};
     m_drop_preview_animation->stop();
     auto strip_had_grown = current_strip_growth() != 0;
     m_drop_slot = {};
@@ -2343,6 +2416,7 @@ void TabBar::did_replace_tab(Tab const& old_tab, Tab& new_tab)
     move_entry(m_layout_animation_start_end_rooms);
     if (m_opening_tabs.remove(&old_tab))
         m_opening_tabs.set(&new_tab);
+    invalidate_sidebar_sections();
 
     // The old tab's indicators go with it, which no removal or insertion of a tab reports here.
     update_capture_indicators();
@@ -2659,7 +2733,9 @@ void TabBar::update_strip_drag(QPoint position)
         return;
     }
 
-    if (!m_tab_widget->tab_drop_area_contains(*this, position)) {
+    // A Favorite or pinned item lives in every window's sidebar, so it stays in this one.
+    auto stays_in_sidebar = shows_sidebar_sections() && dragged_tab->sidebar_item_id().has_value();
+    if (!stays_in_sidebar && !m_tab_widget->tab_drop_area_contains(*this, position)) {
         auto card = m_tab_drag_pixmap;
         end_strip_drag();
         if (compositor_moves_dragged_windows())
@@ -2674,7 +2750,7 @@ void TabBar::update_strip_drag(QPoint position)
     auto card_position = position - m_position_in_selected_tab_while_dragging + m_tab_drag_card_offset;
     if (tab_layout() == TabLayout::Horizontal)
         card_position.setY(card_rect.top());
-    else if (!dragged_tab->is_pinned() || !pinned_tabs_are_tiles())
+    else if (!shows_sidebar_sections() && (!dragged_tab->is_pinned() || !pinned_tabs_are_tiles()))
         card_position.setX(card_rect.left());
     m_strip_drag_card->move(mapTo(window(), card_position) - QPoint(TAB_DRAG_IMAGE_MARGIN, TAB_DRAG_IMAGE_MARGIN));
     update_drop_preview(position);
@@ -2940,6 +3016,9 @@ int TabBar::vertical_tabs_left() const
 
 TabBar::PinnedRegion TabBar::pinned_region() const
 {
+    // In the Arc layout's sidebar, only the Favorites are tiles. The other pinned tabs are rows below them.
+    if (shows_sidebar_sections())
+        return pinned_region_for(sidebar_sections().favorites_count);
     return pinned_region_for(pinned_tab_count());
 }
 
@@ -3012,6 +3091,17 @@ QRect TabBar::vertical_tab_rect(int index, PinnedRegion const& region) const
         return { mix(tile.left(), row_in_column.left()), mix(tile.top(), row_in_column.top()), mix(tile.width(), row_in_column.width()), VERTICAL_TAB_HEIGHT };
     }
 
+    if (shows_sidebar_sections()) {
+        auto const& sections = sidebar_sections();
+        // A tab in a collapsed folder has no place.
+        if (index < sections.pinned_end) {
+            auto row = sidebar_row_of_tab(index);
+            return row.has_value() ? sidebar_row_rect(*row) : QRect {};
+        }
+        auto rows_top = VERTICAL_TAB_BAR_END_ROOM + region.height;
+        return { vertical_tabs_left(), rows_top + sections.today_top + ((index - sections.pinned_end) * VERTICAL_TAB_HEIGHT) - m_scroll_offset, vertical_bar_width(), VERTICAL_TAB_HEIGHT };
+    }
+
     auto unpinned_index = index - region.count;
     return { vertical_tabs_left(), VERTICAL_TAB_BAR_END_ROOM + region.height + (unpinned_index * VERTICAL_TAB_HEIGHT) - m_scroll_offset, vertical_bar_width(), VERTICAL_TAB_HEIGHT };
 }
@@ -3063,6 +3153,14 @@ int TabBar::tab_index_at(QPoint const& position) const
         return index < region.count ? index : -1;
     }
 
+    if (shows_sidebar_sections()) {
+        for (int index = region.count; index < count(); ++index) {
+            if (visual_tab_rect(index).contains(position))
+                return index;
+        }
+        return -1;
+    }
+
     auto index = region.count + ((y - region.height + m_scroll_offset) / VERTICAL_TAB_HEIGHT);
     if (index >= count())
         return -1;
@@ -3076,7 +3174,458 @@ int TabBar::tab_index_at(QPoint const& position) const
 QSize TabBar::vertical_size_hint(int tab_count) const
 {
     auto region = pinned_region();
+    if (shows_sidebar_sections())
+        return { vertical_tab_width(m_available_width, tab_layout()), VERTICAL_TAB_BAR_END_ROOM + region.height + sidebar_sections().content_height + VERTICAL_TAB_BAR_END_ROOM };
     return { vertical_tab_width(m_available_width, tab_layout()), (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + (max(0, tab_count - region.count) * VERTICAL_TAB_HEIGHT) };
+}
+
+void TabBar::set_sidebar_store(WebView::SidebarStore const* store)
+{
+    if (m_sidebar_store == store)
+        return;
+    m_sidebar_store = store;
+    sidebar_items_changed();
+}
+
+bool TabBar::shows_sidebar_sections() const
+{
+    return m_sidebar_store && m_tab_widget && m_tab_widget->is_arc_layout() && tab_layout() == TabLayout::VerticalExpanded;
+}
+
+void TabBar::sidebar_items_changed()
+{
+    invalidate_sidebar_sections();
+    refresh_tab_layout();
+}
+
+void TabBar::invalidate_sidebar_sections()
+{
+    m_sidebar_sections = {};
+}
+
+// The Favorites lead the strip, then the other pinned tabs, in the order the store gives them, as the window keeps them.
+// Rows take their places from the store's tree, which also gives the folders their rows.
+TabBar::SidebarSections const& TabBar::sidebar_sections() const
+{
+    if (m_sidebar_sections.has_value())
+        return *m_sidebar_sections;
+
+    SidebarSections sections;
+    sections.pinned_end = pinned_tab_count();
+
+    auto item_of_tab = [&](int index) -> Optional<WebView::SidebarItem const&> {
+        auto* tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
+        if (!tab || !tab->sidebar_item_id().has_value() || !m_sidebar_store)
+            return {};
+        return m_sidebar_store->item(*tab->sidebar_item_id());
+    };
+
+    while (sections.favorites_count < sections.pinned_end) {
+        auto item = item_of_tab(sections.favorites_count);
+        if (!item.has_value() || !item->is_favorite())
+            break;
+        ++sections.favorites_count;
+    }
+
+    HashMap<WebView::SidebarItemId, int> tab_of_item;
+    for (int index = sections.favorites_count; index < sections.pinned_end; ++index) {
+        if (auto item = item_of_tab(index); item.has_value())
+            tab_of_item.set(item->id, index);
+    }
+
+    int top = 0;
+    HashTable<int> tabs_with_rows;
+    HashTable<int> tabs_in_collapsed_folders;
+    if (m_sidebar_store) {
+        auto visible_rows = m_sidebar_store->rows(WebView::SidebarLocation::pinned(), WebView::SidebarStore::IncludeCollapsed::No);
+        HashTable<WebView::SidebarItemId> visible_items;
+        for (auto const& row : visible_rows)
+            visible_items.set(row.id);
+        for (auto const& row : m_sidebar_store->rows(WebView::SidebarLocation::pinned())) {
+            if (visible_items.contains(row.id))
+                continue;
+            if (auto index = tab_of_item.get(row.id); index.has_value())
+                tabs_in_collapsed_folders.set(*index);
+        }
+
+        for (auto const& row : visible_rows) {
+            auto const& item = *m_sidebar_store->item(row.id);
+            SidebarRow sidebar_row {
+                .kind = item.is_folder() ? SidebarRow::Kind::Folder : SidebarRow::Kind::Tab,
+                .tab_index = -1,
+                .item_id = item.id,
+                .parent_folder_id = item.parent_folder_id,
+                .depth = row.depth,
+                .top = top,
+                .is_collapsed = item.collapsed,
+            };
+            if (item.is_tab()) {
+                auto index = tab_of_item.get(item.id);
+                if (!index.has_value())
+                    continue;
+                sidebar_row.tab_index = *index;
+                tabs_with_rows.set(*index);
+            }
+            sections.pinned_rows.append(sidebar_row);
+            top += VERTICAL_TAB_HEIGHT;
+        }
+    }
+
+    // A pinned tab that the store doesn't know of yet still has a row, at the end.
+    for (int index = sections.favorites_count; index < sections.pinned_end; ++index) {
+        if (tabs_with_rows.contains(index) || tabs_in_collapsed_folders.contains(index))
+            continue;
+        sections.pinned_rows.append({ .kind = SidebarRow::Kind::Tab, .tab_index = index, .item_id = 0, .parent_folder_id = {}, .depth = 0, .top = top, .is_collapsed = false });
+        top += VERTICAL_TAB_HEIGHT;
+    }
+
+    sections.divider_top = top;
+    top += SIDEBAR_DIVIDER_HEIGHT;
+    sections.today_top = top;
+    top += (count() - sections.pinned_end) * VERTICAL_TAB_HEIGHT;
+    sections.content_height = top;
+
+    m_sidebar_sections = AK::move(sections);
+    return *m_sidebar_sections;
+}
+
+Optional<TabBar::SidebarRow const&> TabBar::sidebar_row_of_tab(int index) const
+{
+    for (auto const& row : sidebar_sections().pinned_rows) {
+        if (row.kind == SidebarRow::Kind::Tab && row.tab_index == index)
+            return row;
+    }
+    return {};
+}
+
+QRect TabBar::sidebar_row_rect(SidebarRow const& row) const
+{
+    auto rows_top = VERTICAL_TAB_BAR_END_ROOM + pinned_region().height;
+    auto indent = static_cast<int>(row.depth) * SIDEBAR_FOLDER_INDENT;
+    return { vertical_tabs_left() + indent, rows_top + row.top - m_scroll_offset, vertical_bar_width() - indent, VERTICAL_TAB_HEIGHT };
+}
+
+QRect TabBar::sidebar_divider_rect() const
+{
+    auto rows_top = VERTICAL_TAB_BAR_END_ROOM + pinned_region().height;
+    return { vertical_tabs_left(), rows_top + sidebar_sections().divider_top - m_scroll_offset, vertical_bar_width(), SIDEBAR_DIVIDER_HEIGHT };
+}
+
+// The Clear button sits at the divider's end, while there are tabs for it to close.
+QRect TabBar::sidebar_clear_button_rect() const
+{
+    auto const& sections = sidebar_sections();
+    if (count() == sections.pinned_end)
+        return {};
+    auto divider = tab_card_shape_rect(sidebar_divider_rect());
+    auto text_width = QFontMetrics(ChromeStyle::chrome_title_font()).horizontalAdvance(QStringLiteral("Clear"));
+    auto width = text_width + (2 * TAB_CONTENT_HORIZONTAL_INSET);
+    return { divider.right() + 1 - width, divider.top(), width, divider.height() };
+}
+
+// A pinned tab that left the site it was pinned at shows a back arrow in its favicon's place while it is hovered.
+QRect TabBar::sidebar_back_button_rect(int index) const
+{
+    if (!shows_sidebar_sections() || index < sidebar_sections().favorites_count || index >= sidebar_sections().pinned_end)
+        return {};
+    auto* tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
+    if (!tab || !tab_is_away_from_pinned_site || !tab_is_away_from_pinned_site(*tab))
+        return {};
+    auto tab_rect = visual_tab_rect(index);
+    if (tab_rect.isEmpty())
+        return {};
+    auto shape_rect = tab_card_shape_rect(tab_rect);
+    auto icon_left = shape_rect.left() + VERTICAL_TAB_CONTENT_LEADING_INSET;
+    QRect icon_rect { icon_left, shape_rect.top() + ((shape_rect.height() - TAB_ICON_SIZE) / 2), TAB_ICON_SIZE, TAB_ICON_SIZE };
+    return icon_rect.adjusted(-3, -3, 3, 3);
+}
+
+Optional<TabBar::SidebarRow const&> TabBar::sidebar_folder_at(QPoint position) const
+{
+    if (!shows_sidebar_sections())
+        return {};
+    // NB: Rows that scrolled under the Favorites' tiles are out of reach.
+    auto region = pinned_region();
+    if (!region.scrolls && position.y() < VERTICAL_TAB_BAR_END_ROOM + region.height)
+        return {};
+    for (auto const& row : sidebar_sections().pinned_rows) {
+        if (row.kind == SidebarRow::Kind::Folder && sidebar_row_rect(row).contains(position))
+            return row;
+    }
+    return {};
+}
+
+Optional<SidebarDropTarget> TabBar::sidebar_drop_target_at(QPoint position, bool incoming) const
+{
+    if (!shows_sidebar_sections())
+        return {};
+
+    auto const& sections = sidebar_sections();
+    auto region = pinned_region();
+    auto y = position.y();
+
+    // Over the Favorites' tiles, the tab goes before the nearest one, or after the last.
+    if (!incoming && region.count > 0) {
+        auto grid_top = VERTICAL_TAB_BAR_END_ROOM - (region.scrolls ? m_scroll_offset : 0);
+        if (y < grid_top + region.height - (PINNED_TABS_SEPARATOR_HEIGHT / 2)) {
+            size_t best_slot = 0;
+            auto best_distance = NumericLimits<int>::max();
+            for (int slot = 0; slot <= region.count; ++slot) {
+                auto tile = vertical_tab_rect(min(slot, region.count - 1), region);
+                QPoint anchor { slot < region.count ? tile.left() : tile.right() + 1, tile.center().y() };
+                if (auto distance = (anchor - position).manhattanLength(); distance < best_distance) {
+                    best_distance = distance;
+                    best_slot = static_cast<size_t>(slot);
+                }
+            }
+            return SidebarDropTarget { .section = SidebarDropTarget::Section::Favorites, .parent_folder_id = {}, .index = best_slot };
+        }
+    }
+
+    auto sibling_index = [&](SidebarRow const& row) -> size_t {
+        if (!m_sidebar_store || row.item_id == 0)
+            return m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned()).size() : 0;
+        auto siblings = m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.parent_folder_id));
+        return siblings.find_first_index(row.item_id).value_or(siblings.size());
+    };
+
+    if (!incoming) {
+        for (auto const& row : sections.pinned_rows) {
+            auto rect = sidebar_row_rect(row);
+            if (y < rect.top() || y > rect.bottom())
+                continue;
+            auto offset = y - rect.top();
+            if (row.kind == SidebarRow::Kind::Folder) {
+                if (offset < VERTICAL_TAB_HEIGHT / 4)
+                    return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = sibling_index(row) };
+                if (offset >= (3 * VERTICAL_TAB_HEIGHT) / 4) {
+                    // Below a collapsed folder is after it. Below an open one is at the start of its contents.
+                    if (row.is_collapsed)
+                        return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = sibling_index(row) + 1 };
+                    return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.item_id, .index = 0 };
+                }
+                auto contents = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.item_id)).size() : 0;
+                return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.item_id, .index = contents };
+            }
+            auto index = sibling_index(row) + (offset < VERTICAL_TAB_HEIGHT / 2 ? 0 : 1);
+            return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = index };
+        }
+
+        // Above the middle of the divider, the tab is pinned at the end of the pinned items.
+        if (y < sidebar_divider_rect().center().y()) {
+            auto top_level = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned()).size() : 0;
+            return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = {}, .index = top_level };
+        }
+    }
+
+    auto today_count = count() - sections.pinned_end;
+    auto today_top = sidebar_divider_rect().bottom() + 1;
+    auto slot = clamp((y - today_top + (VERTICAL_TAB_HEIGHT / 2)) / VERTICAL_TAB_HEIGHT, 0, today_count);
+    return SidebarDropTarget { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = static_cast<size_t>(slot) };
+}
+
+// Folders, the divider and its Clear button, the back arrow of a pinned tab off its site, and where a dragged tab lands.
+void TabBar::paint_sidebar_sections(QPainter& painter, QRect const& clip)
+{
+    auto const& sections = sidebar_sections();
+    auto const& palette = Theme::chrome_palette(*this);
+    auto const& chrome = Theme::chrome(*this);
+    auto text_color = ChromeStyle::window_activity(*this) == ChromeStyle::WindowActivity::Inactive ? chrome.muted : chrome.text;
+    auto title_font = ChromeStyle::chrome_title_font();
+    auto title_opacity = m_tab_widget ? m_tab_widget->vertical_tab_title_opacity() : 1.0;
+
+    painter.save();
+    painter.setClipRect(clip);
+    painter.setFont(title_font);
+
+    for (auto const& row : sections.pinned_rows) {
+        if (row.kind != SidebarRow::Kind::Folder || !m_sidebar_store)
+            continue;
+        auto rect = sidebar_row_rect(row);
+        if (rect.bottom() < 0 || rect.top() > height())
+            continue;
+        auto item = m_sidebar_store->item(row.item_id);
+        if (!item.has_value())
+            continue;
+
+        auto shape_rect = tab_card_shape_rect(QRectF(rect));
+        auto is_drop_folder = m_sidebar_drop_target.has_value() && m_sidebar_drop_target->section == SidebarDropTarget::Section::Pinned && m_sidebar_drop_target->parent_folder_id == row.item_id;
+        if (m_hovered_sidebar_folder == row.item_id || is_drop_folder) {
+            QPainterPath path;
+            path.addRoundedRect(shape_rect, VERTICAL_TAB_RADIUS, VERTICAL_TAB_RADIUS);
+            painter.fillPath(path, vertical_tab_hover_surface(palette, 1.0));
+        }
+
+        auto contents = shape_rect.toAlignedRect().adjusted(VERTICAL_TAB_CONTENT_LEADING_INSET, 0, -TAB_CONTENT_HORIZONTAL_INSET, 0);
+        QRect icon_rect { contents.left(), contents.top() + ((contents.height() - TAB_ICON_SIZE) / 2), TAB_ICON_SIZE, TAB_ICON_SIZE };
+        create_chrome_icon(ChromeIcon::Folder, palette).paint(&painter, icon_rect);
+
+        // The chevron at the row's end points down while the folder is open, and toward the folder's contents' side
+        // otherwise.
+        QRectF chevron_rect { static_cast<qreal>(contents.right() + 1 - SIDEBAR_CHEVRON_SIZE), contents.top() + ((contents.height() - SIDEBAR_CHEVRON_SIZE) / 2.0), static_cast<qreal>(SIDEBAR_CHEVRON_SIZE), static_cast<qreal>(SIDEBAR_CHEVRON_SIZE) };
+        painter.save();
+        painter.translate(chevron_rect.center());
+        if (row.is_collapsed)
+            painter.rotate(-90);
+        painter.translate(-chevron_rect.center());
+        painter.setOpacity(0.7);
+        create_chrome_icon(ChromeIcon::ChevronDown, palette, ChromeStyle::WindowActivity::Active, SIDEBAR_CHEVRON_SIZE).paint(&painter, chevron_rect.toAlignedRect());
+        painter.restore();
+
+        QRect title_rect { icon_rect.right() + 1 + HORIZONTAL_TAB_CONTENT_GAP, contents.top(), static_cast<int>(chevron_rect.left()) - TAB_CONTENT_BUTTON_GAP - (icon_rect.right() + 1 + HORIZONTAL_TAB_CONTENT_GAP), contents.height() };
+        painter.save();
+        painter.setOpacity(title_opacity);
+        painter.setPen(text_color);
+        auto title = QFontMetrics(title_font).elidedText(qstring_from_ak_string(item->title), Qt::ElideRight, title_rect.width());
+        painter.drawText(title_rect, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, title);
+        painter.restore();
+    }
+
+    // The divider parts the pinned items from Today's tabs, and makes room for the Clear button at its end.
+    auto divider = tab_card_shape_rect(sidebar_divider_rect());
+    auto clear_button = sidebar_clear_button_rect();
+    auto line_right = clear_button.isEmpty() ? divider.right() - PINNED_TABS_SEPARATOR_INSET : clear_button.left() - TAB_CONTENT_BUTTON_GAP;
+    QRect line { divider.left() + PINNED_TABS_SEPARATOR_INSET, divider.center().y(), max(0, line_right - divider.left() - PINNED_TABS_SEPARATOR_INSET), 1 };
+    painter.fillRect(line, ChromeStyle::chrome_separator(palette));
+    if (!clear_button.isEmpty()) {
+        painter.save();
+        painter.setOpacity(title_opacity);
+        painter.setPen(m_clear_button_hovered ? text_color : ChromeStyle::chrome_muted_text(palette));
+        painter.drawText(clear_button, Qt::AlignCenter | Qt::TextSingleLine, QStringLiteral("Clear"));
+        painter.restore();
+    }
+
+    if (auto back_button = sidebar_back_button_rect(m_hovered_tab_index); !back_button.isEmpty()) {
+        QPainterPath path;
+        path.addRoundedRect(QRectF(back_button), TAB_BUTTON_RADIUS, TAB_BUTTON_RADIUS);
+        painter.fillPath(path, vertical_tab_hover_surface(palette, 1.0));
+        create_chrome_icon(ChromeIcon::Back, palette).paint(&painter, back_button.adjusted(3, 3, -3, -3));
+    }
+
+    // A line marks where a dragged tab lands, or the folder it lands at the end of.
+    if (m_sidebar_drop_target.has_value())
+        paint_sidebar_drop_marker(painter);
+
+    painter.restore();
+}
+
+void TabBar::paint_sidebar_drop_marker(QPainter& painter)
+{
+    auto const& target = *m_sidebar_drop_target;
+    auto const& sections = sidebar_sections();
+    auto region = pinned_region();
+    QRect marker;
+
+    if (target.section == SidebarDropTarget::Section::Favorites) {
+        if (region.count == 0)
+            return;
+        auto slot = static_cast<int>(target.index);
+        auto tile = vertical_tab_rect(min(slot, region.count - 1), region);
+        auto x = slot < region.count ? tile.left() : tile.right() + 1;
+        marker = { x - 1, tile.top() + 4, 2, tile.height() - 8 };
+    } else if (target.section == SidebarDropTarget::Section::Today) {
+        auto today_top = sidebar_divider_rect().bottom() + 1;
+        marker = { vertical_tabs_left() + TAB_CARD_SHAPE_HORIZONTAL_INSET, today_top + (static_cast<int>(target.index) * VERTICAL_TAB_HEIGHT) - 1, vertical_bar_width() - (2 * TAB_CARD_SHAPE_HORIZONTAL_INSET), 2 };
+    } else {
+        // Before the row of the item now at the index, or after the last row of the location.
+        Optional<int> y;
+        size_t depth = 0;
+        Optional<SidebarRow const&> last_row_of_location;
+        size_t index_in_location = 0;
+        auto end_of = [&](SidebarRow const& row) {
+            // The last row inside a folder that is open, or the folder's own row.
+            auto bottom = sidebar_row_rect(row).bottom() + 1;
+            if (row.kind == SidebarRow::Kind::Folder && !row.is_collapsed) {
+                bool inside = false;
+                for (auto const& other : sections.pinned_rows) {
+                    if (&other == &row) {
+                        inside = true;
+                        continue;
+                    }
+                    if (!inside)
+                        continue;
+                    if (other.depth <= row.depth)
+                        break;
+                    bottom = sidebar_row_rect(other).bottom() + 1;
+                }
+            }
+            return bottom;
+        };
+        for (auto const& row : sections.pinned_rows) {
+            if (row.parent_folder_id != target.parent_folder_id || row.item_id == 0)
+                continue;
+            if (index_in_location == target.index && !y.has_value()) {
+                y = sidebar_row_rect(row).top();
+                depth = row.depth;
+            }
+            last_row_of_location = row;
+            ++index_in_location;
+        }
+        if (!y.has_value()) {
+            if (last_row_of_location.has_value()) {
+                y = end_of(*last_row_of_location);
+                depth = last_row_of_location->depth;
+            } else if (target.parent_folder_id.has_value()) {
+                for (auto const& row : sections.pinned_rows) {
+                    if (row.kind == SidebarRow::Kind::Folder && row.item_id == *target.parent_folder_id) {
+                        y = sidebar_row_rect(row).bottom() + 1;
+                        depth = row.depth + 1;
+                    }
+                }
+            } else {
+                y = sidebar_divider_rect().top();
+            }
+        }
+        if (!y.has_value())
+            return;
+        auto indent = static_cast<int>(depth) * SIDEBAR_FOLDER_INDENT;
+        marker = { vertical_tabs_left() + indent + TAB_CARD_SHAPE_HORIZONTAL_INSET, *y - 1, vertical_bar_width() - indent - (2 * TAB_CARD_SHAPE_HORIZONTAL_INSET), 2 };
+    }
+
+    painter.fillRect(marker, Theme::accent());
+}
+
+bool TabBar::handle_sidebar_press(QMouseEvent* event)
+{
+    auto position = event->pos();
+
+    if (auto clear_button = sidebar_clear_button_rect(); !clear_button.isEmpty() && clear_button.contains(position)) {
+        if (on_clear_today_tabs)
+            on_clear_today_tabs();
+        return true;
+    }
+
+    if (auto folder = sidebar_folder_at(position); folder.has_value()) {
+        if (on_sidebar_folder_toggled)
+            on_sidebar_folder_toggled(folder->item_id);
+        return true;
+    }
+
+    auto index = tab_index_at(position);
+    if (auto back_button = sidebar_back_button_rect(index); !back_button.isEmpty() && back_button.contains(position)) {
+        auto* tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
+        setCurrentIndex(index);
+        if (tab && on_back_to_pinned_url)
+            on_back_to_pinned_url(*tab);
+        return true;
+    }
+
+    return false;
+}
+
+void TabBar::update_sidebar_hover(QPoint position)
+{
+    auto folder = sidebar_folder_at(position);
+    Optional<WebView::SidebarItemId> hovered_folder;
+    if (folder.has_value())
+        hovered_folder = folder->item_id;
+    auto clear_button = shows_sidebar_sections() ? sidebar_clear_button_rect() : QRect {};
+    auto clear_button_hovered = !clear_button.isEmpty() && clear_button.contains(position);
+    if (hovered_folder == m_hovered_sidebar_folder && clear_button_hovered == m_clear_button_hovered)
+        return;
+    m_hovered_sidebar_folder = hovered_folder;
+    m_clear_button_hovered = clear_button_hovered;
+    update();
 }
 
 bool TabBar::vertical_tabs_are_on_right() const
@@ -3089,6 +3638,8 @@ int TabBar::max_scroll_offset() const
     if (tab_layout() == TabLayout::Horizontal)
         return count() > 0 ? max(0, horizontal_tab_rect_in_strip(*this, count() - 1).right() + 1 - width()) : 0;
     auto region = pinned_region();
+    if (shows_sidebar_sections())
+        return max(0, (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + sidebar_sections().content_height - height());
     return max(0, (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + ((count() - region.count) * VERTICAL_TAB_HEIGHT) - height());
 }
 
@@ -3127,6 +3678,19 @@ void TabBar::ensure_tab_visible(int index)
         return;
 
     // Where the tab sits in the part of the bar that scrolls.
+    if (shows_sidebar_sections() && index >= region.count) {
+        auto tab_rect = visual_tab_rect(index);
+        if (tab_rect.isEmpty())
+            return;
+        auto tab_top = tab_rect.top() + m_scroll_offset - VERTICAL_TAB_BAR_END_ROOM - region.fixed_height();
+        auto tab_bottom = tab_top + VERTICAL_TAB_HEIGHT;
+        auto visible_height = height() - (2 * VERTICAL_TAB_BAR_END_ROOM) - region.fixed_height();
+        if (tab_top < m_scroll_offset)
+            set_scroll_offset(tab_top);
+        else if (tab_bottom > m_scroll_offset + visible_height)
+            set_scroll_offset(tab_bottom - visible_height);
+        return;
+    }
     auto tab_top = index < region.count
         ? (index / region.columns) * region.row_pitch
         : region.height + ((index - region.count) * VERTICAL_TAB_HEIGHT) - region.fixed_height();
@@ -3404,8 +3968,14 @@ void TabBar::update_tab_button_geometry()
     auto region = pinned_region();
     for (int index = 0; index < count(); ++index) {
         auto tab_rect = shifted_tab_rect(index);
-        if (!tab_rect.isValid())
+        if (!tab_rect.isValid()) {
+            // A tab in a collapsed folder of the Arc layout's sidebar has no place, so neither do its buttons.
+            for (auto* button : { static_cast<QWidget*>(tab_close_button(index)), static_cast<QWidget*>(tab_audio_button(index)), static_cast<QWidget*>(microphone_indicator(index)), static_cast<QWidget*>(camera_indicator(index)) }) {
+                if (button && button->isVisible())
+                    button->setVisible(false);
+            }
             continue;
+        }
 
         auto* close_button = tab_close_button(index);
         QWidget* speaker = tab_audio_button(index);

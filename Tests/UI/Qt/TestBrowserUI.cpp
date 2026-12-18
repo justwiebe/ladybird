@@ -1190,3 +1190,109 @@ TEST_CASE(extension_side_panel_header_uses_the_selected_tabs_sidebar_action)
     window.close_extension_side_panel(panel);
     set_extension_actions({}, false);
 }
+
+static void set_sidebar_layout(WebView::SidebarLayout layout)
+{
+    auto tabs = Application::settings().tab_settings();
+    tabs.vertical_tabs_enabled = layout == WebView::SidebarLayout::Arc;
+    tabs.everything_in_sidebar = layout == WebView::SidebarLayout::Arc;
+    tabs.sidebar_layout = layout;
+    Application::settings().set_tab_settings(tabs);
+}
+
+TEST_CASE(arc_layout_pinned_items_outlive_their_tabs_and_show_in_every_window)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    window.activate_tab(2);
+
+    // Pinning creates an item, which shows as a pinned tab at the start of the strip.
+    auto* pinned = window.tab_at(1);
+    window.pin_tab(*pinned);
+    EXPECT_EQ(window.pinned_tab_count(), 1);
+    EXPECT_EQ(window.tab_at(0), pinned);
+    EXPECT(pinned->sidebar_item_id().has_value());
+    auto item_id = *pinned->sidebar_item_id();
+    EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned()), (Vector<WebView::SidebarItemId> { item_id }));
+    EXPECT(window.tab_is_pinned_item(*pinned));
+
+    // Another window shows the item too, in a tab that waits to load.
+    auto& other_window = Application::the().new_window({ URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return other_window.tab_count() == 2; }));
+    EXPECT_EQ(other_window.pinned_tab_count(), 1);
+    EXPECT_EQ(other_window.tab_at(0)->sidebar_item_id(), item_id);
+    EXPECT(!other_window.tab_at(0)->is_loaded());
+
+    // As a Favorite, it moves into the grid, and back.
+    window.set_tab_favorite(*pinned, true);
+    EXPECT(store.item(item_id)->is_favorite());
+    EXPECT(window.tab_is_favorite(*pinned));
+    window.set_tab_favorite(*pinned, false);
+    EXPECT(!store.item(item_id)->is_favorite());
+
+    // Dropping a Today tab above the divider pins it after the first item, and below unpins it again.
+    auto* dropped = window.tab_at(2);
+    window.drop_tab_in_sidebar(*dropped, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = {}, .index = 1 });
+    EXPECT_EQ(window.pinned_tab_count(), 2);
+    EXPECT_EQ(window.tab_at(1), dropped);
+    EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned()).size(), 2u);
+    VERIFY(QTest::qWaitFor([&] { return other_window.pinned_tab_count() == 2; }));
+    window.drop_tab_in_sidebar(*dropped, { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = 0 });
+    EXPECT_EQ(window.pinned_tab_count(), 1);
+    EXPECT(!dropped->sidebar_item_id().has_value());
+    EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned()).size(), 1u);
+    VERIFY(QTest::qWaitFor([&] { return other_window.pinned_tab_count() == 1; }));
+
+    // Closing a pinned item unloads its tab, and the row stays.
+    window.activate_tab(0);
+    window.tab_at(0)->request_close();
+    VERIFY(QTest::qWaitFor([&] { return !window.tab_at(0)->is_loaded(); }));
+    EXPECT_EQ(window.pinned_tab_count(), 1);
+    EXPECT_EQ(window.tab_at(0)->sidebar_item_id(), item_id);
+    EXPECT(window.current_tab() != window.tab_at(0));
+    EXPECT(store.contains(item_id));
+
+    // Unpinning deletes the item. The other window's tab for it, which never loaded, goes with it.
+    window.unpin_tab(*window.tab_at(0));
+    EXPECT(store.is_empty());
+    EXPECT_EQ(window.pinned_tab_count(), 0);
+    VERIFY(QTest::qWaitFor([&] { return other_window.tab_count() == 1; }));
+    EXPECT_EQ(other_window.pinned_tab_count(), 0);
+
+    other_window.close();
+    window.close();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(arc_layout_folders_hold_pinned_tabs)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    auto folder_id = MUST(store.add_folder(WebView::SidebarLocation::pinned(), {}, "Folder"_string));
+    Application::the().sidebar_items_changed();
+
+    window.activate_tab(1);
+    auto* tab = window.tab_at(1);
+    window.drop_tab_in_sidebar(*tab, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = folder_id, .index = 0 });
+    EXPECT(tab->is_pinned());
+    EXPECT_EQ(store.item(*tab->sidebar_item_id())->parent_folder_id, folder_id);
+
+    // Deleting the folder unpins the tab in it, which has loaded, so it stays among Today's tabs.
+    store.remove_item(folder_id);
+    Application::the().sidebar_items_changed();
+    EXPECT(store.is_empty());
+    EXPECT(!tab->is_pinned());
+    EXPECT(!tab->sidebar_item_id().has_value());
+    EXPECT_EQ(window.tab_count(), 2);
+
+    window.close();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
