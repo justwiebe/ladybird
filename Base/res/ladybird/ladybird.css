@@ -548,6 +548,17 @@ input[type="checkbox"][switch]:checked::before {
     flex-direction: column;
 }
 
+/* In the Arc layout, the page is a card with rounded corners, inset in the sidebar's color. */
+.arc-preview {
+    background: var(--separator);
+}
+
+.arc-preview .preview-main {
+    margin: 4px 4px 4px 0;
+    border-radius: 3px;
+    background: var(--page);
+}
+
 /* A color theme is chosen from a row of dots in its base colors. The chosen dot is ringed in its own color. */
 .color-swatches {
     display: flex;

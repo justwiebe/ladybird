@@ -90,6 +90,7 @@ function renderSearchEngines() {
 }
 
 function tabLayout() {
+    // NB: The welcome page has no card for the Arc layout, which is closest to everything in the sidebar.
     if (!settings.tabs.verticalTabsEnabled) return "horizontal";
     return settings.tabs.everythingInSidebar ? "sidebar" : "vertical";
 }
@@ -152,6 +153,7 @@ for (const input of tabLayoutInputs) {
         // NB: Keep our copy current, as the settings update for this change can arrive after the next one is made.
         settings.tabs = {
             ...settings.tabs,
+            sidebarLayout: "classic",
             verticalTabsEnabled: input.value !== "horizontal",
             everythingInSidebar: input.value === "sidebar",
         };
