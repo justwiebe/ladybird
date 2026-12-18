@@ -679,6 +679,10 @@ void Tab::focus_location_editor(FocusRingTransition focus_ring_transition)
     if (!is_loaded())
         return;
 
+    // NB: The field is in the sidebar, which may be hidden.
+    if (m_window)
+        m_window->tab_widget().reveal_hidden_sidebar();
+
 #if defined(AK_OS_MACOS)
     make_appkit_window_first_responder(*m_location_edit);
 #endif

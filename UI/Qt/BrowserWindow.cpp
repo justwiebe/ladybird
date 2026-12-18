@@ -782,12 +782,14 @@ void BrowserWindow::update_tabs_display()
         update();
     }
 
+    // NB: The layout comes before whether the sidebar is open, as the Arc layout hides its sidebar rather than collapsing
+    //     it.
     m_tabs_container->set_vertical_tabs_enabled(settings.vertical_tabs_enabled);
-    m_tabs_container->set_vertical_tabs_expanded(m_sidebar_expanded);
     m_tabs_container->set_vertical_tabs_expand_on_hover(settings.vertical_tabs_expand_on_hover);
     m_tabs_container->set_vertical_tabs_position(position);
     m_tabs_container->set_everything_in_sidebar(settings.everything_in_sidebar);
     m_tabs_container->set_sidebar_layout(settings.sidebar_layout);
+    m_tabs_container->set_vertical_tabs_expanded(m_sidebar_expanded);
     m_tabs_container->tab_bar()->set_horizontal_tab_min_width_preset(settings.horizontal_tab_min_width_preset);
 }
 

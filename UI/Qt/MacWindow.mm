@@ -1022,6 +1022,15 @@ void reapply_appkit_window_control_offsets(QWidget& widget)
     [observer applyWindowControlOffsets];
 }
 
+void set_appkit_window_controls_hidden(QWidget& widget, bool hidden)
+{
+    auto* window = appkit_window_for(widget);
+    if (!window)
+        return;
+    for (auto type : { NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton })
+        [window standardWindowButton:type].hidden = hidden;
+}
+
 bool start_appkit_window_drag(QWidget& widget)
 {
     auto* window_widget = widget.window();

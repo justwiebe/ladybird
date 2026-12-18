@@ -1884,6 +1884,11 @@ void WindowToolbar::apply_contents_opacity()
     fade(*m_location_edit_container, m_contents_opacity);
 }
 
+bool WindowToolbar::location_edit_has_focus() const
+{
+    return m_location_edit && m_location_edit->hasFocus();
+}
+
 void WindowToolbar::set_field_clip(Optional<QRect> clip)
 {
     if (m_field_clip == clip)

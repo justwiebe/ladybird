@@ -138,6 +138,8 @@ static constexpr int VERTICAL_TABS_DEFAULT_EXPANDED_WIDTH = browser_chrome_layou
 // In the Arc layout, the page is a card inset this far into the chrome around it, with corners as round as other cards.
 static constexpr int PAGE_CARD_MARGIN = 8;
 static constexpr qreal PAGE_CARD_RADIUS = 8;
+// The hidden sidebar of the Arc layout slides out when the pointer comes this close to the window's edge on its side.
+static constexpr int SIDEBAR_EDGE_TRIGGER_WIDTH = 6;
 static constexpr int VERTICAL_TABS_MIN_EXPANDED_WIDTH = 190;
 static constexpr int VERTICAL_TABS_MAX_EXPANDED_WIDTH = 400;
 static constexpr int VERTICAL_TABS_RESIZE_HIT_AREA_WIDTH = 5;
@@ -3468,6 +3470,79 @@ bool TabBar::start_window_move()
     return handle->startSystemMove();
 }
 
+// While the Arc layout's sidebar is hidden, the page fills the window, and its native view takes the pointer's events
+// along the window's edge, so the pointer is followed through the events of the whole application.
+class SidebarEdgeWatcher final : public QObject {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit SidebarEdgeWatcher(TabWidget& tab_widget)
+        : QObject(&tab_widget)
+        , m_tab_widget(tab_widget)
+    {
+    }
+
+    virtual ~SidebarEdgeWatcher() override { set_watching(false); }
+
+    void set_watching(bool watching)
+    {
+        if (m_watching == watching)
+            return;
+        m_watching = watching;
+        if (watching)
+            qApp->installEventFilter(this);
+        else
+            qApp->removeEventFilter(this);
+    }
+
+private:
+    virtual bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseMove)
+            m_tab_widget.pointer_moved_while_sidebar_is_hidden(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
+        return QObject::eventFilter(watched, event);
+    }
+
+    TabWidget& m_tab_widget;
+    bool m_watching { false };
+};
+
+// The Arc layout's sidebar casts a shadow onto the page while it is out over it.
+// NB: Elsewhere than on macOS, its edge toward the page has only its divider line.
+class SidebarShadow final : public QObject {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit SidebarShadow(QObject& parent)
+        : QObject(&parent)
+    {
+    }
+
+    void follow(QWidget* sidebar, [[maybe_unused]] QColor const& fill_color)
+    {
+#if defined(AK_OS_MACOS)
+        if (!sidebar) {
+            if (m_is_shown)
+                m_shadow.hide();
+            m_is_shown = false;
+            return;
+        }
+        // NB: Core Animation's blur radius is a little over 40% of the CSS one of the design's popover level.
+        m_shadow.follow(*sidebar, QMargins(0, 0, SIDEBAR_SHADOW_ROOM, 0), 0, 15, 0, QColor(0, 0, 0, Theme::is_dark() ? 115 : 41), fill_color);
+        m_is_shown = true;
+#else
+        (void)sidebar;
+#endif
+    }
+
+private:
+#if defined(AK_OS_MACOS)
+    static constexpr int SIDEBAR_SHADOW_ROOM = 36;
+    AppKitViewShadow m_shadow;
+    bool m_is_shown { false };
+#endif
+};
+
 TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     : QWidget(parent)
     , m_show_all_tabs_button(Application::settings().appearance().show_all_tabs_button)
@@ -3676,11 +3751,8 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_vertical_tabs_resize_handle->installEventFilter(this);
     m_vertical_tabs_resize_handle->hide();
 
-    // NB: It paints nothing, and only notices the pointer.
-    m_sidebar_edge_trigger = new QWidget(this);
-    m_sidebar_edge_trigger->setObjectName("LadybirdSidebarEdgeTrigger");
-    m_sidebar_edge_trigger->installEventFilter(this);
-    m_sidebar_edge_trigger->hide();
+    m_sidebar_edge_watcher = new SidebarEdgeWatcher(*this);
+    m_sidebar_shadow = new SidebarShadow(*this);
 
     m_vertical_tabs_hover_expand_timer = new QTimer(this);
     m_vertical_tabs_hover_expand_timer->setSingleShot(true);
@@ -4062,45 +4134,131 @@ bool TabWidget::is_arc_layout() const
     return m_sidebar_layout == WebView::SidebarLayout::Arc && m_vertical_tabs_enabled && m_everything_in_sidebar;
 }
 
-// The collapsed sidebar is a rail of favicons, except in the Arc layout, where it is out of sight.
-int TabWidget::collapsed_vertical_tabs_width() const
-{
-    return is_arc_layout() ? 0 : VERTICAL_TABS_COLLAPSED_WIDTH;
-}
-
-// Whether the sidebar is collapsed out of sight, or only peeks open over the page from there.
+// In the Arc layout, the sidebar is never a rail. It is open, docked beside the page, or hidden, and then it slides out
+// over the page from the window's edge. Either way, it holds what the open sidebar does.
 bool TabWidget::sidebar_is_hidden() const
 {
-    return is_arc_layout() && m_tab_bar_visible && !m_vertical_tabs_expanded && !m_vertical_tabs_toggling;
+    return is_arc_layout() && m_tab_bar_visible && m_sidebar_hidden;
 }
 
-// The hidden sidebar slides out when the pointer reaches the window's edge on its side, below the toolbar. That edge is
-// the page card's margin.
+// The Arc layout keeps the sidebar open, and hides it instead of collapsing it. Another layout takes the sidebar back as
+// it was, collapsed where it was hidden.
+void TabWidget::sync_arc_layout_state()
+{
+    auto is_arc = is_arc_layout();
+    if (is_arc == m_arc_layout_is_active)
+        return;
+    m_arc_layout_is_active = is_arc;
+
+    if (m_vertical_tabs_toggle_animation)
+        m_vertical_tabs_toggle_animation->stop();
+    m_vertical_tabs_toggling = false;
+    m_vertical_tabs_collapse_pending = false;
+    m_vertical_tabs_hover_expand_timer->stop();
+    m_vertical_tabs_hover_collapse_timer->stop();
+    m_vertical_tabs_hover_expand_animation->stop();
+    m_vertical_tabs_hover_expanded = false;
+    m_vertical_tabs_hover_expand_progress = 0;
+
+    if (is_arc) {
+        m_sidebar_hidden = !m_vertical_tabs_expanded;
+        m_vertical_tabs_expanded = true;
+    } else {
+        if (m_sidebar_hidden)
+            m_vertical_tabs_expanded = false;
+        m_sidebar_hidden = false;
+    }
+}
+
+void TabWidget::set_sidebar_hidden(bool hidden)
+{
+    m_vertical_tabs_toggle_shows_expanded = !hidden;
+    update_vertical_tabs_toggle_text();
+    if (m_sidebar_hidden == hidden)
+        return;
+    m_sidebar_hidden = hidden;
+    set_vertical_tabs_hover_expanded(false);
+    rebuild_layout();
+}
+
+// The hidden sidebar slides out when the pointer reaches the window's edge on its side, anywhere along it.
 QRect TabWidget::sidebar_edge_trigger_rect() const
 {
-    auto content = m_vertical_tabs_content->geometry();
-    return { content.x(), content.y(), PAGE_CARD_MARGIN, content.height() };
+    return { 0, 0, SIDEBAR_EDGE_TRIGGER_WIDTH, height() };
 }
 
-void TabWidget::update_sidebar_edge_trigger()
+// NB: The page fills the window while the sidebar is hidden, and its native view takes the pointer's events there, so
+//     the pointer is followed through the application's events rather than by a widget along the edge.
+void TabWidget::update_sidebar_edge_watcher()
 {
-    // NB: The content area gets its first events before the trigger is made.
-    if (!m_sidebar_edge_trigger)
+    if (!m_sidebar_edge_watcher)
         return;
-    auto show = sidebar_is_hidden() && m_vertical_tabs_content->isVisible();
-    m_sidebar_edge_trigger->setVisible(show);
-    if (!show)
-        return;
-    m_sidebar_edge_trigger->setGeometry(sidebar_edge_trigger_rect());
-    // NB: The sidebar that slides out lies above it, so that the pointer goes on to it.
-    m_sidebar_edge_trigger->stackUnder(m_vertical_tab_bar_column);
+    m_sidebar_edge_watcher->set_watching(sidebar_is_hidden());
 }
 
-// In the Arc layout, the page is a card with rounded corners, inset in the sidebar's color. Without chrome, as in full
-// screen, the page fills the window.
+void TabWidget::pointer_moved_while_sidebar_is_hidden(QPoint global_position)
+{
+    if (!sidebar_is_hidden() || m_vertical_tabs_hover_expanded || m_vertical_tabs_hover_expand_timer->isActive())
+        return;
+    if (!window()->isActiveWindow() && !window()->underMouse())
+        return;
+    if (!sidebar_edge_trigger_rect().contains(mapFromGlobal(global_position)))
+        return;
+    auto delay = Application::settings().config_variable_as_integer<int>(WebView::ConfigVariableID::VerticalTabsHoverExpandDelay);
+    m_vertical_tabs_hover_expand_timer->start(delay);
+}
+
+// The sidebar that slid out stays while something in it is in use: a menu or panel it opened, or its address field.
+bool TabWidget::sidebar_is_held_out() const
+{
+    if (!sidebar_is_hidden() || !m_vertical_tabs_hover_expanded)
+        return false;
+    if (QApplication::activePopupWidget())
+        return true;
+    if (m_all_tabs_popover && m_all_tabs_popover->isVisible())
+        return true;
+    if (m_toolbar->location_edit_has_focus())
+        return true;
+    auto* focus_widget = QApplication::focusWidget();
+    return focus_widget && m_vertical_tab_bar_column->isAncestorOf(focus_widget);
+}
+
+// A key that goes to the address field brings the hidden sidebar out at once.
+void TabWidget::reveal_hidden_sidebar()
+{
+    if (!sidebar_is_hidden() || m_vertical_tabs_hover_expanded)
+        return;
+    set_vertical_tabs_hover_expanded(true);
+}
+
+// On macOS, the traffic lights are in the sidebar's top row, so they are hidden with it, and come out with it once it is
+// all the way out.
+void TabWidget::update_native_window_controls_visibility()
+{
+#if defined(AK_OS_MACOS)
+    auto hide = sidebar_is_hidden() && !(m_vertical_tabs_hover_expanded && m_vertical_tabs_hover_expand_progress >= 1);
+    if (hide == m_native_window_controls_hidden)
+        return;
+    m_native_window_controls_hidden = hide;
+    set_appkit_window_controls_hidden(*window(), hide);
+#endif
+}
+
+// The sidebar that slid out over the page casts a shadow onto it.
+void TabWidget::update_sidebar_shadow()
+{
+    if (!m_sidebar_shadow)
+        return;
+    auto casts_shadow = sidebar_is_hidden() && m_vertical_tabs_hover_expanded && m_vertical_tab_bar_column->isVisible();
+    m_sidebar_shadow->follow(casts_shadow ? m_vertical_tab_bar_column : nullptr, Theme::chrome(*this).sidebar);
+}
+
+// In the Arc layout, the page is a card with rounded corners, inset in the sidebar's color. With the sidebar hidden, and
+// without chrome, as in full screen, the page fills the window.
 void TabWidget::update_page_card()
 {
-    auto is_card = is_arc_layout() && m_tab_bar_visible;
+    // NB: Like the sidebar, the card's margin is hidden with it, and the page fills the window.
+    auto is_card = is_arc_layout() && m_tab_bar_visible && !m_sidebar_hidden;
     auto margin = is_card ? PAGE_CARD_MARGIN : 0;
     if (m_page_row)
         m_page_row->setContentsMargins(margin, margin, margin, margin);
@@ -4124,6 +4282,11 @@ bool TabWidget::toolbar_is_in_sidebar() const
 
 void TabWidget::set_vertical_tabs_expanded(bool expanded)
 {
+    // NB: Collapsing the Arc layout's sidebar hides it.
+    if (is_arc_layout()) {
+        set_sidebar_hidden(!expanded);
+        return;
+    }
     if (m_vertical_tabs_collapse_pending && !expanded)
         return;
     if (m_vertical_tabs_expanded == expanded && !m_vertical_tabs_collapse_pending)
@@ -4151,7 +4314,7 @@ void TabWidget::set_vertical_tabs_expanded(bool expanded)
     // switches at once and widens over the page.
     m_vertical_tabs_toggle_from_width = current_vertical_tabs_width();
     m_vertical_tabs_toggle_layout_width = vertical_tabs_layout_width();
-    m_vertical_tabs_toggle_to_width = expanded ? vertical_tabs_expanded_width() : collapsed_vertical_tabs_width();
+    m_vertical_tabs_toggle_to_width = expanded ? vertical_tabs_expanded_width() : VERTICAL_TABS_COLLAPSED_WIDTH;
     set_vertical_tabs_hover_expanded(false);
     if (expanded)
         m_vertical_tabs_expanded = true;
@@ -4671,7 +4834,6 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
 
     if ((watched == m_page_column || watched == m_vertical_tabs_content) && (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
         place_toolbar_over_page_column();
-        update_sidebar_edge_trigger();
     }
 
     // The page card's margin is in the sidebar's color.
@@ -4688,8 +4850,7 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
 
     auto is_vertical_tabs_hover_target = watched == m_vertical_tab_bar_column
         || watched == m_tab_bar
-        || watched == m_new_tab_button
-        || watched == m_sidebar_edge_trigger;
+        || watched == m_new_tab_button;
 
     if (is_vertical_tabs_hover_target) {
         if (event->type() == QEvent::Enter) {
@@ -4826,6 +4987,8 @@ bool TabWidget::vertical_tabs_effectively_expanded() const
 
 bool TabWidget::can_expand_vertical_tabs_on_hover() const
 {
+    if (is_arc_layout())
+        return sidebar_is_hidden();
     return m_tab_bar_visible && m_vertical_tabs_enabled && m_vertical_tabs_expand_on_hover && !m_vertical_tabs_expanded;
 }
 
@@ -4841,12 +5004,10 @@ bool TabWidget::cursor_is_over_vertical_tabs() const
     if (m_vertical_tab_bar_column->underMouse() || m_tab_bar->underMouse() || m_new_tab_button->underMouse())
         return true;
 
-    // NB: The hidden sidebar starts to slide out from nothing, so the edge that slides it out keeps it there meanwhile.
-    if (sidebar_is_hidden() && window()->underMouse()) {
-        auto edge_rect = sidebar_edge_trigger_rect();
-        if (QRect(mapToGlobal(edge_rect.topLeft()), edge_rect.size()).contains(QCursor::pos()))
-            return true;
-    }
+    // NB: The hidden sidebar starts to slide out from beyond the window's edge, so the edge that slides it out keeps it
+    //     there meanwhile.
+    if (sidebar_is_hidden() && sidebar_edge_trigger_rect().contains(mapFromGlobal(QCursor::pos())))
+        return true;
 
     auto vertical_tabs_x = vertical_tabs_are_on_right() ? max(0, m_vertical_tabs_content->width() - current_vertical_tabs_width()) : 0;
     auto vertical_tabs_rect = QRect {
@@ -4873,7 +5034,10 @@ int TabWidget::vertical_tabs_layout_width() const
     // NB: While the sidebar opens or closes, the page keeps its room, and resizes once at the end.
     if (m_vertical_tabs_toggling)
         return m_vertical_tabs_toggle_layout_width;
-    return m_vertical_tabs_expanded ? vertical_tabs_expanded_width() : collapsed_vertical_tabs_width();
+    // NB: The hidden sidebar slides out over the page, which keeps the whole window.
+    if (sidebar_is_hidden())
+        return 0;
+    return m_vertical_tabs_expanded ? vertical_tabs_expanded_width() : VERTICAL_TABS_COLLAPSED_WIDTH;
 }
 
 bool TabWidget::should_show_window_controls_in_tab_toolbar() const
@@ -4984,6 +5148,8 @@ void TabWidget::rebuild_layout()
         else
             QTimer::singleShot(0, focus_widget.data(), restore);
     };
+
+    sync_arc_layout_state();
 
     clear_layout(*m_main_layout);
     clear_layout(*m_tab_bar_row_layout);
@@ -5775,11 +5941,14 @@ int TabWidget::current_vertical_tabs_width() const
 {
     if (m_vertical_tabs_toggling)
         return m_vertical_tabs_toggle_from_width + qRound((m_vertical_tabs_toggle_to_width - m_vertical_tabs_toggle_from_width) * m_vertical_tabs_toggle_progress);
-    auto collapsed_width = collapsed_vertical_tabs_width();
+    // NB: The hidden sidebar slides out at its full width (see vertical_tabs_chrome_rect()), so that its contents are laid
+    //     out once rather than on every step.
+    if (sidebar_is_hidden())
+        return m_vertical_tabs_hover_expanded ? vertical_tabs_expanded_width() : 0;
     if (m_vertical_tabs_hover_expanded)
-        return collapsed_width + qRound((vertical_tabs_expanded_width() - collapsed_width) * m_vertical_tabs_hover_expand_progress);
+        return VERTICAL_TABS_COLLAPSED_WIDTH + qRound((vertical_tabs_expanded_width() - VERTICAL_TABS_COLLAPSED_WIDTH) * m_vertical_tabs_hover_expand_progress);
 
-    return vertical_tabs_effectively_expanded() ? vertical_tabs_expanded_width() : collapsed_width;
+    return vertical_tabs_effectively_expanded() ? vertical_tabs_expanded_width() : VERTICAL_TABS_COLLAPSED_WIDTH;
 }
 
 void TabWidget::apply_vertical_tabs_expanded_width(int width)
@@ -5812,7 +5981,7 @@ void TabWidget::update_vertical_tabs_resize_handle()
     auto is_vertical = m_tab_bar->tab_layout() != TabLayout::Horizontal;
     // NB: The handle is a native view over the page, and shows what Qt drew behind it rather than the page. While the
     //     sidebar opens or closes, its edge moves away from the handle, so the handle stays hidden until it settles.
-    auto show_resize_handle = m_tab_bar_visible && is_vertical && m_vertical_tabs_expanded && !m_vertical_tabs_toggling;
+    auto show_resize_handle = m_tab_bar_visible && is_vertical && m_vertical_tabs_expanded && !m_vertical_tabs_toggling && !sidebar_is_hidden();
     m_vertical_tabs_resize_handle->setVisible(show_resize_handle);
     if (!show_resize_handle) {
         m_vertical_tabs_resize_handle->releaseMouse();
@@ -5888,6 +6057,9 @@ QRect TabWidget::vertical_tabs_chrome_rect() const
     // NB: The open sidebar runs the full height of the window, and the collapsed one starts below the toolbar.
     auto chrome_height = m_vertical_tabs_expanded ? 0 : m_toolbar->height();
     auto chrome_width = current_vertical_tabs_width();
+    // The hidden sidebar slides out from beyond the window's left edge.
+    if (sidebar_is_hidden())
+        return { -qRound(chrome_width * (1 - m_vertical_tabs_hover_expand_progress)), 0, chrome_width, height() };
     return {
         vertical_tabs_are_on_right() ? max(0, width() - chrome_width) : 0,
         chrome_height,
@@ -5926,7 +6098,8 @@ void TabWidget::update_tab_layout()
         set_dynamic_property_if_needed(*m_vertical_tab_bar_column, VERTICAL_TABS_POSITION_PROPERTY, vertical_tabs_position_property_value(m_vertical_tabs_position));
         update_vertical_tabs_button_layout();
         update_vertical_tabs_overlay_geometry();
-        update_sidebar_edge_trigger();
+        update_sidebar_edge_watcher();
+        update_native_window_controls_visibility();
         m_vertical_tabs_content_layout->activate();
         m_tab_bar->set_available_width(vertical_tabs_tab_width());
         update_vertical_tabs_resize_handle();
@@ -5934,7 +6107,9 @@ void TabWidget::update_tab_layout()
         return;
     }
 
-    update_sidebar_edge_trigger();
+    update_sidebar_edge_watcher();
+    update_native_window_controls_visibility();
+    update_sidebar_shadow();
     update_vertical_tabs_resize_handle();
     update_vertical_tabs_content_separator();
 
@@ -6077,12 +6252,14 @@ void TabWidget::update_vertical_tabs_overlay_geometry()
     auto chrome_rect = vertical_tabs_chrome_rect();
     if (chrome_rect.width() <= 0) {
         m_vertical_tab_bar_column->hide();
+        update_sidebar_shadow();
         return;
     }
 
     m_vertical_tab_bar_column->setGeometry(chrome_rect);
     m_vertical_tab_bar_column->show();
     m_vertical_tab_bar_column->raise();
+    update_sidebar_shadow();
 
 #if defined(AK_OS_MACOS)
     ensure_appkit_window_is_exposed(*m_vertical_tab_bar_column);
@@ -6125,7 +6302,9 @@ void TabWidget::update_vertical_tabs_content_overlay()
         return;
 
     int overlap = 0;
-    if (m_tab_bar_visible && m_vertical_tabs_hover_expanded && m_tab_bar->tab_layout() != TabLayout::Horizontal)
+    if (sidebar_is_hidden() && m_vertical_tabs_hover_expanded)
+        overlap = max(0, vertical_tabs_chrome_rect().right() + 1);
+    else if (m_tab_bar_visible && m_vertical_tabs_hover_expanded && m_tab_bar->tab_layout() != TabLayout::Horizontal)
         overlap = max(0, current_vertical_tabs_width() - vertical_tabs_layout_width());
 
     auto left = vertical_tabs_are_on_right() ? 0 : overlap;
@@ -6147,7 +6326,7 @@ void TabWidget::update_vertical_tabs_hover_expanded()
     if (!m_vertical_tabs_hover_expanded && !m_vertical_tabs_hover_expand_timer->isActive())
         return;
 
-    if (!cursor_is_over_vertical_tabs())
+    if (!cursor_is_over_vertical_tabs() && !sidebar_is_held_out())
         set_vertical_tabs_hover_expanded(false);
 }
 

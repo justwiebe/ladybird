@@ -66,6 +66,8 @@ class LadybirdButton;
 class TabBarButton;
 class TabCaptureIndicator;
 class ExtensionSidePanel;
+class SidebarEdgeWatcher;
+class SidebarShadow;
 class TabWidget;
 class WindowControlsReveal;
 
@@ -387,6 +389,8 @@ public:
     // In the Arc layout, the page is an inset card, and the collapsed sidebar is hidden rather than a rail. It slides
     // out over the page when the pointer reaches the window's edge on its side.
     void set_sidebar_layout(WebView::SidebarLayout);
+    // Brings the Arc layout's hidden sidebar out over the page, as for its address field to take the keyboard.
+    void reveal_hidden_sidebar();
     QWidget& page_column() const { return *m_page_column; }
     ExtensionSidePanel* extension_side_panel() const { return m_extension_side_panel; }
     void set_extension_side_panel(ExtensionSidePanel*);
@@ -429,11 +433,17 @@ private:
     TabLayout current_tab_layout() const;
     QWidget* tab_drag_area_widget() const;
     bool vertical_tabs_effectively_expanded() const;
+    friend class SidebarEdgeWatcher;
     bool is_arc_layout() const;
-    int collapsed_vertical_tabs_width() const;
     bool sidebar_is_hidden() const;
+    void sync_arc_layout_state();
+    void set_sidebar_hidden(bool);
     QRect sidebar_edge_trigger_rect() const;
-    void update_sidebar_edge_trigger();
+    void update_sidebar_edge_watcher();
+    void pointer_moved_while_sidebar_is_hidden(QPoint global_position);
+    bool sidebar_is_held_out() const;
+    void update_native_window_controls_visibility();
+    void update_sidebar_shadow();
     void update_page_card();
     bool cursor_is_over_vertical_tabs() const;
     bool vertical_tabs_are_on_right() const;
@@ -547,9 +557,9 @@ private:
     QWidget* m_collapsed_sidebar_top_edge { nullptr };
     QWidget* m_vertical_tabs_resize_handle { nullptr };
     QWidget* m_vertical_tabs_content { nullptr };
-    // Along the window's edge where the hidden sidebar is, the pointer slides it out. It lies over the page card's
-    // margin, which Qt paints, rather than over the page.
-    QWidget* m_sidebar_edge_trigger { nullptr };
+    // While the Arc layout's sidebar is hidden, the pointer at the window's edge slides it out over the page.
+    SidebarEdgeWatcher* m_sidebar_edge_watcher { nullptr };
+    SidebarShadow* m_sidebar_shadow { nullptr };
     QTimer* m_vertical_tabs_hover_expand_timer { nullptr };
     QTimer* m_vertical_tabs_hover_collapse_timer { nullptr };
     QVariantAnimation* m_vertical_tabs_hover_expand_animation { nullptr };
@@ -565,6 +575,11 @@ private:
     bool m_vertical_tabs_enabled { false };
     bool m_everything_in_sidebar { false };
     WebView::SidebarLayout m_sidebar_layout { WebView::SidebarLayout::Classic };
+    // The Arc layout's sidebar is open, and docked beside the page unless it is hidden. Then, it slides out over the page
+    // as the hover expansion of the other layouts' rail.
+    bool m_arc_layout_is_active { false };
+    bool m_sidebar_hidden { false };
+    bool m_native_window_controls_hidden { false };
     bool m_vertical_tabs_expanded { true };
     bool m_vertical_tabs_toggle_shows_expanded { true };
     bool m_vertical_tabs_expand_on_hover { false };
