@@ -431,6 +431,7 @@ bool PageHost::ensure_page_layer_attached_to_native_view()
             @"position" : NSNull.null,
             @"hidden" : NSNull.null,
             @"backgroundColor" : NSNull.null,
+            @"cornerRadius" : NSNull.null,
         };
         m_page_layer = layer;
         update_remote_layer_host();
@@ -518,11 +519,33 @@ void PageHost::update_layer_frames()
     if (!m_page_layer || !native_parent)
         return;
     auto position = m_covered_widget->mapTo(native_parent, QPoint { 0, 0 });
-    as_layer(m_page_layer).frame = CGRectMake(position.x(), position.y(), m_covered_widget->width(), m_covered_widget->height());
+    auto* page_layer = as_layer(m_page_layer);
+    page_layer.frame = CGRectMake(position.x(), position.y(), m_covered_widget->width(), m_covered_widget->height());
+    // NB: The page layer masks to its bounds, which clips the remote layer and the swipe indicator to its corners too.
+    //     With rounded corners, the layer is not opaque, so the chrome that Qt paints shows past them.
+    page_layer.cornerRadius = m_corner_radius;
+    page_layer.opaque = m_corner_radius <= 0;
     if (m_remote_layer_host)
-        as_layer(m_remote_layer_host).frame = as_layer(m_page_layer).bounds;
-    if (m_page_dim_layer)
-        as_layer(m_page_dim_layer).frame = as_layer(m_page_layer).frame;
+        as_layer(m_remote_layer_host).frame = page_layer.bounds;
+    if (m_page_dim_layer) {
+        as_layer(m_page_dim_layer).frame = page_layer.frame;
+        as_layer(m_page_dim_layer).cornerRadius = m_corner_radius;
+    }
+}
+
+void PageHost::set_corner_radius(qreal radius)
+{
+    if (m_corner_radius == radius)
+        return;
+    m_corner_radius = radius;
+    if (!m_page_layer || !m_covered_widget)
+        return;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    update_layer_frames();
+    [CATransaction commit];
+    have_window_display_with_its_next_commit(*m_covered_widget);
 }
 
 // The dim is a layer of its own right above the page, under the native views of the dialog and the other floating
@@ -543,6 +566,7 @@ void PageHost::update_page_dim()
             @"position" : NSNull.null,
             @"opacity" : NSNull.null,
             @"hidden" : NSNull.null,
+            @"cornerRadius" : NSNull.null,
         };
         auto* black = CGColorCreateSRGB(0, 0, 0, 0.22);
         layer.backgroundColor = black;
@@ -555,6 +579,7 @@ void PageHost::update_page_dim()
         [page_layer.superlayer insertSublayer:layer above:page_layer];
     }
     layer.frame = page_layer.frame;
+    layer.cornerRadius = m_corner_radius;
     layer.opacity = dim;
     layer.hidden = page_layer.hidden || dim <= 0;
     have_window_display_with_its_next_commit(*m_covered_widget);

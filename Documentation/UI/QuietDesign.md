@@ -137,6 +137,7 @@ All sizes are in logical pixels.
 | Background | `sidebar` token: the strip color in light, the toolbar color in dark and private. The page must never sit directly against near-black chrome. |
 | Sidebar on the right | Only the sidebar moves: tab list, rail and the hide/show toggle, which sits at the sidebar's inner edge (facing the page). The traffic lights, Ladybird button and All tabs button stay top left, at the start of the toolbar row, exactly as in collapsed mode. Rail badges keep their corners (× top left, speaker bottom right). Dragging a tab out of the sidebar goes sideways toward the page. On Windows, the sidebar header holds the minimize, maximize and close buttons, with the toggle to their left. Settings → Appearance → Layout shows "Sidebar on: Left / Right" below the layout cards, only while Tabs on the side is selected. |
 | Everything in the sidebar | A third tab layout (Arc/Zen style): no toolbar row; the page runs to the top of the window. The sidebar holds, top to bottom: the top row (traffic lights, Ladybird button, then back, forward and reload at the right end, 26 × 28 each so they fit), the full-width address field directly below it, 4 px down (domain only while idle; the full URL when focused), pinned tabs, the tab list and new tab, and a bottom bar with the sidebar toggle and All tabs on the left and Feedback and Downloads on the right. This is the one layout where All tabs and the toggle leave the top row: keeping the top row to one quiet line, like Arc and Zen, is worth more here than matching the other layouts. Same `sidebar` color and opaque chrome as the normal sidebar: no inset page card, no gradients, no translucency. The page meets the sidebar at the `divider` line. Focus alone never grows the field: focused and empty (a new tab, startup, ⌘L on a blank tab) it stays sidebar width with its focus ring. It grows into the suggestions surface (see Suggestions), 600 px wide over the page, only once there are rows to show. If the text is cleared and no rows are left, it shrinks back. Esc, Return or a click outside also shrink it back to the sidebar field. The panel is never shown empty. Collapsing the sidebar falls back to the normal collapsed layout (toolbar row plus rail), except that the sidebar toggle stays at the bottom left of the rail, in the same place as in the open sidebar. In Settings → Appearance → Layout it is the third card, "Everything in the sidebar". On Windows and Linux, nothing holds the minimize, maximize and close buttons here, so they stay out of sight: when the pointer comes within 10 px of the window's top edge above where they go, they slide down over the page's top right corner in the `sidebar` color, with the `divider` line along their two edges on the page. The corner stays square, as they are a native surface that can't show the page through a rounded one. They slide away 300 ms after the pointer leaves them, with 16 px of leeway. A drag that ends up in the corner doesn't reveal them. |
+| Sidebar that hides | A fourth tab layout, after Arc. It is Everything in the sidebar (always on the left), with three differences. The page is an inset card: 8 px of `sidebar` color around the page area on every side, with 8 px page corners, and no `divider` lines between the sidebar, the toolbar and the page, as the margin parts them. Collapsing the sidebar hides it (0 px) instead of leaving a rail: the toolbar row runs across the top as in the collapsed layout, and the page card takes the whole width below it. With the sidebar hidden, the pointer reaching the window's left edge below the toolbar (the card's 8 px margin) slides the sidebar out over the page after the hover-expand delay, as Expand on hover does for the rail, with a `divider` line along its edge on the page; it slides away once the pointer leaves it. Expand on hover is always on in this layout, so Settings doesn't show that switch with it. The sidebar toggle stays in its bottom left corner, so with the sidebar hidden it shows only in the sidebar that slides out; Show or hide sidebar goes between open and hidden. In full screen, the page fills the window, without the card. On macOS, the page's corners are only rounded while the page layer shows it; where Qt paints the page (while switching tabs, under overlays) and on Linux and Windows for now, they are square inside the margin. |
 
 ### Popovers and pages
 
@@ -308,7 +309,7 @@ text badge in the toolbar.
 | 4 to 5 px | Keycaps, small chips, buttons inside the field |
 | 6 px | Toolbar buttons, Ladybird button, inactive tabs, list rows, menu items |
 | 7 px | Push buttons, address field, text fields |
-| 8 px | Active tab top corners, large buttons, cards |
+| 8 px | Active tab top corners, large buttons, cards, the page card (Sidebar that hides) |
 | 10 px | Menus, selection cards, list groups |
 | 12 px | Panels and popovers |
 
@@ -687,13 +688,15 @@ never shows "about:newtab".
   welcome page shows the same row under "Color", right after Layout, and picking a swatch
   there recolors the real window around the page at once; that live change is the point of
   having it on the welcome page.
-- Layout is three picture cards: Tabs on top, Tabs on the side, Everything in the sidebar.
-  It is called Layout, not Tabs, because the third choice moves the toolbar too. Each
+- Layout is four picture cards: Tabs on top, Tabs on the side, Everything in the sidebar,
+  Sidebar that hides. Its picture draws the page as an inset card. The window's context
+  menu offers the same four under Tab Layout ("In a Sidebar That Hides" for the fourth).
+  It is called Layout, not Tabs, because the last two choices move the toolbar too. Each
   label names what is different about it, and each picture draws the address field where
   it really is (in the toolbar row, or at the top of the sidebar). With Tabs on the side, a
   "Sidebar on: Left / Right" control appears below the cards. Everything in the sidebar
-  is always on the left, where the traffic lights are. The welcome page
-  offers the same three cards, with the same heading, labels and pictures; in its
+  and Sidebar that hides are always on the left, where the traffic lights are. The welcome
+  page offers the first three cards, with the same heading, labels and pictures; in its
   three-column grid they line up with the search engine buttons above.
 - Settings that change how websites look (Website appearance, Force dark mode, zoom) live
   in Appearance, next to the browser's own look, not in a separate section.
@@ -779,6 +782,13 @@ one place to the other: controls that change place fade out and in, and only edg
   field. The field itself does not animate; it fades like the rest.
 - With reduced motion, the two layouts swap instantly.
 
+### Sidebar that hides
+
+Opening and closing are the same as with everything in the sidebar, except that the
+collapsed end is 0 px rather than the 52 px rail. The sidebar that slides out from the left
+edge widens over the page like the rail does with Expand on hover; the page card doesn't
+move or resize under it. With reduced motion, it appears and disappears at once.
+
 The full motion catalog (tabs, sidebar, suggestions, swipe navigation, find, bookmarks,
 zoom chip, drag and drop) is on the canvas's motion spec board.
 
@@ -831,7 +841,7 @@ address field → page. F6 moves between the chrome and the page.
 | Show bookmarks bar | ⇧⌘B | Ctrl+Shift+B |
 | History | ⌘Y | Ctrl+H |
 | Downloads | ⌥⌘L | Ctrl+J |
-| Show or hide sidebar | ⌥⌘S | Ctrl+Shift+S |
+| Show or hide sidebar (open or hidden with Sidebar that hides) | ⌥⌘S | Ctrl+Shift+S |
 | Ladybird menu | (menu bar) | Alt+F |
 | Settings | ⌘, | Ctrl+, |
 | Move between chrome and page | F6 | F6 |

@@ -691,10 +691,13 @@ enum class TabLayoutChoice : u8 {
     DownTheLeftSide,
     DownTheRightSide,
     InTheSidebar,
+    Arc,
 };
 
 static TabLayoutChoice tab_layout_choice(WebView::TabSettings const& tab_settings)
 {
+    if (tab_settings.sidebar_layout == WebView::SidebarLayout::Arc)
+        return TabLayoutChoice::Arc;
     if (!tab_settings.vertical_tabs_enabled)
         return TabLayoutChoice::AlongTheTop;
     if (tab_settings.everything_in_sidebar)
@@ -734,6 +737,8 @@ void BrowserWindow::initialize_window_context_menu()
         m_tab_layout_actions->addAction(action);
         QObject::connect(action, &QAction::triggered, this, [choice] {
             auto tab_settings = Application::settings().tab_settings();
+            // NB: The Arc layout implies the sidebar settings that go with it (see WebView::Settings::set_tab_settings()).
+            tab_settings.sidebar_layout = choice == TabLayoutChoice::Arc ? WebView::SidebarLayout::Arc : WebView::SidebarLayout::Classic;
             tab_settings.vertical_tabs_enabled = choice != TabLayoutChoice::AlongTheTop;
             tab_settings.everything_in_sidebar = choice == TabLayoutChoice::InTheSidebar;
             if (choice == TabLayoutChoice::DownTheLeftSide)
@@ -747,6 +752,7 @@ void BrowserWindow::initialize_window_context_menu()
     add_tab_layout("Down the &Left Side", TabLayoutChoice::DownTheLeftSide);
     add_tab_layout("Down the &Right Side", TabLayoutChoice::DownTheRightSide);
     add_tab_layout("In the &Sidebar", TabLayoutChoice::InTheSidebar);
+    add_tab_layout("In a Sidebar That &Hides", TabLayoutChoice::Arc);
 }
 
 void BrowserWindow::show_window_context_menu(QPoint global_position)
@@ -768,7 +774,7 @@ void BrowserWindow::update_tabs_display()
     // starts in, and every window takes it again when the layout changes, since that can open the sidebar to show it.
     // NB: With everything in the sidebar, the sidebar is on the left, beside the traffic lights.
     auto position = settings.everything_in_sidebar ? WebView::VerticalTabsPosition::Left : settings.vertical_tabs_position;
-    SidebarLayout layout { settings.vertical_tabs_enabled, settings.everything_in_sidebar, position };
+    SidebarLayout layout { settings.vertical_tabs_enabled, settings.everything_in_sidebar, position, settings.sidebar_layout };
     if (m_sidebar_layout != layout) {
         m_sidebar_layout = layout;
         m_sidebar_expanded = settings.vertical_tabs_expanded;
@@ -781,6 +787,7 @@ void BrowserWindow::update_tabs_display()
     m_tabs_container->set_vertical_tabs_expand_on_hover(settings.vertical_tabs_expand_on_hover);
     m_tabs_container->set_vertical_tabs_position(position);
     m_tabs_container->set_everything_in_sidebar(settings.everything_in_sidebar);
+    m_tabs_container->set_sidebar_layout(settings.sidebar_layout);
     m_tabs_container->tab_bar()->set_horizontal_tab_min_width_preset(settings.horizontal_tab_min_width_preset);
 }
 

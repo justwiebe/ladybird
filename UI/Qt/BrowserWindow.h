@@ -419,6 +419,7 @@ private:
         bool vertical_tabs_enabled { false };
         bool everything_in_sidebar { false };
         WebView::VerticalTabsPosition position { WebView::VerticalTabsPosition::Left };
+        WebView::SidebarLayout preset { WebView::SidebarLayout::Classic };
         bool operator==(SidebarLayout const&) const = default;
     };
     Optional<SidebarLayout> m_sidebar_layout;

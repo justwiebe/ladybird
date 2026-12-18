@@ -384,6 +384,9 @@ public:
     void update_window_button_icons();
     void set_vertical_tabs_enabled(bool);
     void set_everything_in_sidebar(bool);
+    // In the Arc layout, the page is an inset card, and the collapsed sidebar is hidden rather than a rail. It slides
+    // out over the page when the pointer reaches the window's edge on its side.
+    void set_sidebar_layout(WebView::SidebarLayout);
     QWidget& page_column() const { return *m_page_column; }
     ExtensionSidePanel* extension_side_panel() const { return m_extension_side_panel; }
     void set_extension_side_panel(ExtensionSidePanel*);
@@ -426,6 +429,12 @@ private:
     TabLayout current_tab_layout() const;
     QWidget* tab_drag_area_widget() const;
     bool vertical_tabs_effectively_expanded() const;
+    bool is_arc_layout() const;
+    int collapsed_vertical_tabs_width() const;
+    bool sidebar_is_hidden() const;
+    QRect sidebar_edge_trigger_rect() const;
+    void update_sidebar_edge_trigger();
+    void update_page_card();
     bool cursor_is_over_vertical_tabs() const;
     bool vertical_tabs_are_on_right() const;
     bool window_controls_are_on_left() const;
@@ -538,6 +547,9 @@ private:
     QWidget* m_collapsed_sidebar_top_edge { nullptr };
     QWidget* m_vertical_tabs_resize_handle { nullptr };
     QWidget* m_vertical_tabs_content { nullptr };
+    // Along the window's edge where the hidden sidebar is, the pointer slides it out. It lies over the page card's
+    // margin, which Qt paints, rather than over the page.
+    QWidget* m_sidebar_edge_trigger { nullptr };
     QTimer* m_vertical_tabs_hover_expand_timer { nullptr };
     QTimer* m_vertical_tabs_hover_collapse_timer { nullptr };
     QVariantAnimation* m_vertical_tabs_hover_expand_animation { nullptr };
@@ -552,6 +564,7 @@ private:
     bool m_window_controls_visible { true };
     bool m_vertical_tabs_enabled { false };
     bool m_everything_in_sidebar { false };
+    WebView::SidebarLayout m_sidebar_layout { WebView::SidebarLayout::Classic };
     bool m_vertical_tabs_expanded { true };
     bool m_vertical_tabs_toggle_shows_expanded { true };
     bool m_vertical_tabs_expand_on_hover { false };
