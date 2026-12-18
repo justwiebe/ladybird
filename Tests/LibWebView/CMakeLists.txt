@@ -121,6 +121,7 @@ set(TEST_SOURCES
     TestServiceWorkerStore.cpp
     TestSessionHistory.cpp
     TestSessionHistoryTraversalQueue.cpp
+    TestSidebarStore.cpp
     TestSiteCompatibilityDataLoading.cpp
     TestSleepInhibitionReason.cpp
     TestStartupSettings.cpp

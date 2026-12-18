@@ -82,6 +82,7 @@ class ServiceWorkerStore;
 class FetchController;
 class PermissionManager;
 class Settings;
+class SidebarStore;
 class CertificateUI;
 class SettingsUI;
 class SpellChecker;
