@@ -17,6 +17,7 @@
 #include <LibDatabase/Database.h>
 #include <LibURL/URL.h>
 #include <LibWebView/SessionHistory.h>
+#include <LibWebView/SidebarStore.h>
 #include <UI/Qt/SessionHistorySnapshotStorage.h>
 
 namespace Ladybird {
@@ -89,6 +90,8 @@ struct RestoredSessionTab {
     SessionTabId tab_id { 0 };
     URL::URL url;
     bool pinned { false };
+    // The Arc layout's Favorite or pinned item that the tab shows.
+    Optional<WebView::SidebarItemId> sidebar_item_id {};
 };
 
 // A window that startup recovery kept open for the frontend to show, with its tabs in order.
@@ -185,6 +188,9 @@ public:
     // with the window's tab order: Launch restore depends on both. And a write that fails leaves the window's metadata
     // dirty, for the next flush to retry.
     ErrorOr<void> tab_pinned_changed(SessionTabId, bool pinned);
+    // A tab that shows one of the Arc layout's Favorites or pinned items names it, so that it shows the item again once
+    // Launch restore brings it back. It's written at once, as a pin is.
+    ErrorOr<void> tab_sidebar_item_changed(SessionTabId, Optional<WebView::SidebarItemId>);
     void active_tab_changed(SessionTabId);
     void application_quitting();
     void application_quit_aborted();
@@ -299,6 +305,7 @@ private:
         Optional<WebView::SessionHistorySnapshot> history;
         bool dirty { false };
         bool pinned { false };
+        Optional<WebView::SidebarItemId> sidebar_item_id {};
     };
 
     struct OpenWindow {
@@ -346,6 +353,7 @@ private:
         SnapshotDisposition snapshot_disposition { SnapshotDisposition::Preserve };
         WebView::SessionHistorySnapshot const* snapshot { nullptr };
         bool pinned { false };
+        Optional<WebView::SidebarItemId> sidebar_item_id {};
     };
 
     // Always the complete live-plus-pending order, so persisted units stay contiguous while failed
@@ -354,6 +362,7 @@ private:
         SessionWindowId id { 0 };
         Vector<SessionTabId> tabs_in_order;
         HashTable<SessionTabId> pinned_tabs;
+        HashMap<SessionTabId, WebView::SidebarItemId> sidebar_item_ids;
         i64 active_tab_index { 0 };
         i64 activation_sequence { 0 };
         Optional<SessionWindowGeometry> geometry;
@@ -422,6 +431,7 @@ private:
         URL::URL url;
         size_t current_used_step_index { 0 };
         bool pinned { false };
+        i64 sidebar_item_id { 0 };
     };
 
     struct RecoveredWindow {
@@ -523,6 +533,7 @@ private:
 
         void set_tab_state(SessionTabId, Optional<WebView::SessionHistorySnapshot>, URL::URL, bool dirty);
         bool set_tab_pinned(SessionTabId, bool pinned);
+        bool set_tab_sidebar_item(SessionTabId, Optional<WebView::SidebarItemId>);
         void mark_tab_flushed(SessionTabId, size_t current_used_step_index);
         void set_active_tab(SessionTabId);
         void set_activation_sequence(SessionWindowId, i64);

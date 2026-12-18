@@ -91,6 +91,7 @@ static void rewind_sessions_schema_to_version_4(Database::Database& database)
     MUST(database.execute_raw("ALTER TABLE Sessions DROP COLUMN activation_sequence;"sv));
     MUST(database.execute_raw("DROP TABLE SessionLifecycle;"sv));
     MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN pinned;"sv));
+    MUST(database.execute_raw("ALTER TABLE SessionTabs DROP COLUMN sidebar_item_id;"sv));
     MUST(database.execute_raw("UPDATE SchemaVersions SET version = 4 WHERE store = 'Sessions';"sv));
 }
 
@@ -111,7 +112,7 @@ TEST_CASE(fresh_database_migrates_to_the_latest_schema)
     for (auto table : { "Sessions"sv, "SessionTabs"sv, "SessionUsedSteps"sv, "SessionHistories"sv, "SessionNestedHistories"sv, "SessionEntries"sv, "SessionUpgradeInsecureNavigations"sv })
         EXPECT(TRY_OR_FAIL(database->table_exists(table)));
 
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 14u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
 }
 
 TEST_CASE(deleting_a_session_cascades_through_its_tabs)
@@ -158,7 +159,7 @@ TEST_CASE(version_4_database_migrates_to_the_latest_schema)
     rewind_sessions_schema_to_version_4(*database);
 
     EXPECT_EQ(TRY_OR_FAIL(SessionStore::migrate_schema(*database)), Database::MigrationOutcome::Success);
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 14u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
     EXPECT(TRY_OR_FAIL(database->table_exists("SessionUpgradeInsecureNavigations"sv)));
     EXPECT_EQ(select_i64(*database, "SELECT pinned FROM SessionTabs WHERE id = 2;"_string), 0);
     EXPECT_EQ(select_i64(*database, "SELECT COUNT(*) FROM Sessions WHERE id = 1 AND width IS NULL;"_string), 1);
@@ -180,10 +181,11 @@ TEST_CASE(version_12_local_file_roots_migrate_to_held_local_file_content)
     TRY_OR_FAIL(database->execute_raw("ALTER TABLE SessionEntries ADD COLUMN local_file_root_path TEXT;"sv));
     TRY_OR_FAIL(database->execute_raw("ALTER TABLE SessionEntries ADD COLUMN local_file_root_scope INTEGER;"sv));
     TRY_OR_FAIL(database->execute_raw("UPDATE SessionEntries SET local_file_root_path = '/tmp', local_file_root_scope = 0 WHERE url = 'file:///tmp/a.html';"sv));
+    TRY_OR_FAIL(database->execute_raw("ALTER TABLE SessionTabs DROP COLUMN sidebar_item_id;"sv));
     TRY_OR_FAIL(database->execute_raw("UPDATE SchemaVersions SET version = 12 WHERE store = 'Sessions';"sv));
 
     EXPECT_EQ(TRY_OR_FAIL(SessionStore::migrate_schema(*database)), Database::MigrationOutcome::Success);
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 14u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/a.html';"_string), 1);
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'https://b.example/';"_string), 0);
 }
@@ -205,10 +207,11 @@ TEST_CASE(version_13_file_entries_migrate_to_held_local_file_content)
     TRY_OR_FAIL(database->execute_raw("UPDATE SessionEntries SET origin_kind = 3, origin_scheme = 'resource' WHERE url = 'file:///tmp/b.pdf';"sv));
     TRY_OR_FAIL(database->execute_raw("UPDATE SessionEntries SET origin_kind = 3, origin_scheme = 'file' WHERE url = 'file:///tmp/c.html';"sv));
     TRY_OR_FAIL(database->execute_raw("UPDATE SessionEntries SET origin_kind = 1, origin_scheme = NULL WHERE url = 'file:///tmp/missing.html';"sv));
+    TRY_OR_FAIL(database->execute_raw("ALTER TABLE SessionTabs DROP COLUMN sidebar_item_id;"sv));
     TRY_OR_FAIL(database->execute_raw("UPDATE SchemaVersions SET version = 13 WHERE store = 'Sessions';"sv));
 
     EXPECT_EQ(TRY_OR_FAIL(SessionStore::migrate_schema(*database)), Database::MigrationOutcome::Success);
-    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 14u });
+    EXPECT_EQ(TRY_OR_FAIL(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/a.html';"_string), 1);
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/b.pdf';"_string), 1);
     EXPECT_EQ(select_i64(*database, "SELECT held_local_file_content FROM SessionEntries WHERE url = 'file:///tmp/c.html';"_string), 1);
@@ -1608,6 +1611,46 @@ TEST_CASE(pinned_only_splits_pinned_tabs_from_the_rest)
     EXPECT_EQ(unit->origin, ClosedSessionUnit::Origin::StartupRecovery);
     EXPECT_EQ(unit->tabs.size(), 1uz);
     EXPECT_EQ(unit->tabs[0].active_url.serialize(), "https://c.example/"sv);
+}
+
+TEST_CASE(launch_restore_brings_back_the_sidebar_item_of_a_tab)
+{
+    auto database = create_session_database();
+    SessionTabId favorite = 0;
+    SessionTabId unbound = 0;
+    {
+        auto store = TRY_OR_FAIL(SessionStore::create(*database));
+        auto window = TRY_OR_FAIL(store->window_opened());
+        favorite = open_tab(*store, window, "https://a.example/"sv);
+        unbound = open_tab(*store, window, "https://b.example/"sv);
+        auto today = open_tab(*store, window, "https://c.example/"sv);
+        TRY_OR_FAIL(store->tab_pinned_changed(favorite, true));
+        TRY_OR_FAIL(store->tab_pinned_changed(unbound, true));
+        TRY_OR_FAIL(store->tab_sidebar_item_changed(favorite, 42));
+
+        // No flush: The item is in the row at once, and a flush keeps it.
+        EXPECT_EQ(select_tab_column(*database, "sidebar_item_id"sv, favorite), 42);
+        store->update_tab_state({ .tab_id = favorite, .history = make_snapshot({ "https://a.example/x"sv }), .url = parse_url("https://a.example/x"sv) });
+        store->flush_dirty_state();
+        EXPECT_EQ(select_tab_column(*database, "sidebar_item_id"sv, favorite), 42);
+        EXPECT_EQ(select_tab_column(*database, "sidebar_item_id"sv, unbound), 0);
+
+        store->active_tab_changed(today);
+        quit_cleanly(*store, { window });
+    }
+
+    auto store = TRY_OR_FAIL(SessionStore::create(*database, SessionLaunchPolicy::PinnedOnly));
+    auto plan = store->take_launch_plan();
+    EXPECT_EQ(plan.size(), 1uz);
+    EXPECT_EQ(plan[0].tabs.size(), 2uz);
+    EXPECT_EQ(plan[0].tabs[0].tab_id, favorite);
+    EXPECT_EQ(plan[0].tabs[0].sidebar_item_id, 42);
+    EXPECT_EQ(plan[0].tabs[1].tab_id, unbound);
+    EXPECT(!plan[0].tabs[1].sidebar_item_id.has_value());
+
+    // Unbinding the tab clears the row.
+    TRY_OR_FAIL(store->tab_sidebar_item_changed(favorite, {}));
+    EXPECT_EQ(select_tab_column(*database, "sidebar_item_id"sv, favorite), 0);
 }
 
 TEST_CASE(pinned_only_leaves_no_unit_for_a_window_with_only_pinned_tabs)
