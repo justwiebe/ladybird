@@ -1,6 +1,6 @@
 # Arc-style layout for Ladybird: plan
 
-Status: draft, nothing implemented yet. Out of scope by request: Boosts, Easels, Notes.
+Status: phases 1 and 2 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes.
 
 ## 1. What Arc does (the parts we want)
 
@@ -48,15 +48,23 @@ Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Arc layo
 - **Hide the sidebar fully**: today it collapses to a 52 px rail. Add a hidden state (0 px) whose slide-out you trigger from the left edge. This reuses the hover-expand machinery in `TabWidget` (`update_vertical_tabs_hover_layout`).
 - Update `Documentation/UI/QuietDesign.md` in the same change (its rule: the doc and the canvas never drift apart).
 
-### Phase 2: Favorites, Pinned and Today sections, plus folders
+### Phase 2: Favorites, Pinned and Today sections, plus folders (done)
 
-- **Model**: add `LibWebView/SidebarStore.{h,cpp}` (SQLite, like `BookmarkStore`) holding a tree of `SidebarItem { id, space_id (null = Favorite), parent_folder_id, kind (Tab|Folder|Split), title, home_url, icon, order }`. A pinned item exists whether or not a live `Tab` backs it.
-- **Behavior**:
-  - Closing a pinned item unloads its `Tab` (the same path as discarding) and keeps the row.
-  - If you've navigated off a pinned item's site, the row offers "Back to pinned URL".
-  - Pinning (drag across the divider or `Cmd+D`) creates an item. Unpinning deletes it and leaves the live tab in Today.
-- **UI**: `TabBar` paints one flat list today. Split its vertical layout into three regions: Favorites grid (reuse the pinned tile grid), Pinned tree with collapsible folders, and Today list with a "Clear" button at its header. Expect most of the work in `TabBar.cpp` (`vertical_tab_rect`, `PinnedRegion`, drag/drop). Consider replacing the vertical mode with a dedicated `SidebarView` widget rather than stretching `QTabBar`. `QTabBar` has no tree concept, and folders plus splits will fight it. **Recommended**: keep `TabBar` for the horizontal layout and add a new `UI/Qt/Sidebar/` (`SidebarView`, `SidebarModel`, `SidebarItemDelegate`) for the Arc layout.
-- **SessionStore**: tie a live tab to its `SidebarItem` (`sidebar_item_id`) so Launch restore brings pinned items back unloaded.
+- [x] **Model**: `LibWebView/SidebarStore.{h,cpp}` holds a tree of `SidebarItem { id, space_id (none = Favorite), parent_folder_id, kind (Tab|Folder|Split), title, home_url, icon, order, collapsed }` in memory and writes every change through to SQLite, in the Sessions database. Until there are spaces, every pinned item has space 1 (`DEFAULT_SIDEBAR_SPACE_ID`). `Split` is reserved. A pinned item exists whether or not a live `Tab` backs it. Tests: `Tests/LibWebView/TestSidebarStore.cpp`.
+- [x] **Behavior**:
+  - Closing a pinned item (×, `Cmd+W`, a page closing itself) unloads its `Tab` and keeps the row. The tab becomes a deferred tab whose first load is the pinned URL, so clicking it loads the pinned URL. It doesn't go through the Hub's discard path, which refuses pinned tabs and keeps the history.
+  - A pinned tab that has left its pinned URL's site shows a back arrow in its favicon's place on hover. Its menu has "Back to Pinned URL" and "Make This Page the Pinned URL".
+  - Pinning (drag across the divider, the tab's menu, or `Cmd+D`) creates an item. Unpinning (drag below the divider, the menu, `Cmd+D`) deletes it and leaves the live tab in Today.
+  - Folders: created, renamed and deleted from the context menus (tab: Move to Folder → New Folder…; folder; divider), nestable, collapse state persisted. Tabs are dragged in and out, or moved with Move to Folder. Deleting a folder deletes what's in it: its tabs that loaded stay, in Today, and the rest close.
+  - Favorites: drag onto the grid, or Add to Favorites in the tab's menu. With no Favorites yet, the menu is the way in, as the empty grid has no height to drop on.
+  - Today: the divider's Clear button closes every Today tab. If the current tab is in Today, a pinned tab takes over first, or a new tab if there is none.
+- [x] **UI**: the Arc sidebar keeps `TabBar` (see "Widget" below). Its vertical layout has three regions in the Arc layout: the Favorites grid (the pinned tile grid, `PinnedRegion`), the pinned rows with folder rows between them (`TabBar::SidebarSections`), the divider with Clear, and the Today list.
+- [x] **SessionStore**: `SessionTabs.sidebar_item_id` ties a live tab to its item, written at once like the pin. Launch restore brings pinned items back unloaded and bound to their items. A window shows every item: one that has no tab yet gets an unloaded tab for it.
+- **Widget**: the plan recommended a new `UI/Qt/Sidebar/SidebarView`. Phase 2 extends `TabBar` instead. Each pinned item is a pinned tab (loaded or not), so every row but the folders' is already a `QTabBar` tab. A second widget would have to rebuild what `TabBar` does for rows: close, audio, microphone and camera buttons, loading rings, title fades, hover and selection animation, cross-window drag, the slide-out and accessibility. Folders are painted rows between the pinned tabs, and a tab in a closed folder has no rect. Drops in the Arc layout show a marker line instead of moving the other tabs aside, so the drop code stays separate from the horizontal strip's. Revisit this if split view (phase 6) needs a row that holds several tabs.
+- **Every window shows the same items**: Favorites and pinned items are application-wide, as in Arc. `Application::sidebar_items_changed()` has every non-private window sync: each item gets a tab (unloaded until it is selected), the pinned tabs follow the store's order, and a tab whose item is gone stays in Today if it has loaded, or closes if not. Private windows and popups don't show items: pinning there pins the tab as before. As a consequence, every Arc window keeps pinned tabs, so Launch restore with "Restore previous session" off brings back one window per window that was open at quit.
+- **Existing pinned tabs**: on switching to the Arc layout, a window's pinned tabs become Favorites, as they were tiles at the top of the sidebar, unless an item is already pinned at the tab's URL, which the tab then shows. Back in the other layouts, items' tabs stay pinned tiles. Unpinning one there deletes its item.
+- **`Cmd+D`**: in the Arc layout it pins or unpins the current tab, as in Arc (View → Pin Tab). Toggle Bookmark gives up the shortcut there and stays in the Bookmarks menu and the address field's star. The other layouts keep `Cmd+D` for bookmarks.
+- Deferred: dragging folders themselves; dragging a tab from another window straight into the pinned items (it lands in Today); a drop zone for the first Favorite; opening a closed folder when its tab is selected from elsewhere (as with `Cmd+1…9`); showing the pinned items of spaces other than space 1.
 
 ### Phase 3: Spaces
 
@@ -105,8 +113,8 @@ Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Arc layo
 ## 5. Suggested order of PRs
 
 1. Settings and preset, hidden sidebar state, page card.
-2. `SidebarStore` and `SidebarView` with Favorites, Pinned and Today, no folders.
-3. Folders, drag/drop, persisting pinned home URLs.
+2. ~~`SidebarStore` and `SidebarView` with Favorites, Pinned and Today, no folders.~~ Done, in `TabBar` rather than a `SidebarView`.
+3. ~~Folders, drag/drop, persisting pinned home URLs.~~ Done.
 4. Spaces (model, switcher, shortcuts, move tab), then theming.
 5. Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).
 6. Auto-archive and `about:archive`.
