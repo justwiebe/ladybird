@@ -92,7 +92,7 @@ function renderSearchEngines() {
 function tabLayout() {
     if (settings.tabs.sidebarLayout === "arc") return "arc";
     if (!settings.tabs.verticalTabsEnabled) return "horizontal";
-    return settings.tabs.everythingInSidebar ? "sidebar" : "vertical";
+    return settings.tabs.everythingInSidebar ? "arc" : "vertical";
 }
 
 function updateTabLayout() {
@@ -156,7 +156,7 @@ for (const input of tabLayoutInputs) {
             // The Arc layout implies everything in the sidebar, on the left, expanding on hover.
             sidebarLayout: input.value === "arc" ? "arc" : "classic",
             verticalTabsEnabled: input.value !== "horizontal",
-            everythingInSidebar: input.value === "sidebar" || input.value === "arc",
+            everythingInSidebar: input.value === "arc",
         };
         ladybird.sendMessage("setTabSettings", settings.tabs);
     });

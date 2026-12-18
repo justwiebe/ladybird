@@ -62,3 +62,12 @@ TEST_CASE(unknown_sidebar_layout_is_ignored)
     auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(R"({"tabs":{"sidebarLayout":"zen"}})"sv)));
     EXPECT_EQ(settings.tab_settings().sidebar_layout, WebView::SidebarLayout::Classic);
 }
+
+TEST_CASE(everything_in_the_sidebar_becomes_the_arc_sidebar_layout)
+{
+    auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(
+        R"({"tabs":{"verticalTabsEnabled":true,"everythingInSidebar":true,"verticalTabsExpandOnHover":false}})"sv)));
+    auto const& tabs = settings.tab_settings();
+    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Arc);
+    EXPECT(tabs.vertical_tabs_expand_on_hover);
+}

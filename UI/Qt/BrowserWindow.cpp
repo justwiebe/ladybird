@@ -690,7 +690,6 @@ enum class TabLayoutChoice : u8 {
     AlongTheTop,
     DownTheLeftSide,
     DownTheRightSide,
-    InTheSidebar,
     Arc,
 };
 
@@ -700,8 +699,6 @@ static TabLayoutChoice tab_layout_choice(WebView::TabSettings const& tab_setting
         return TabLayoutChoice::Arc;
     if (!tab_settings.vertical_tabs_enabled)
         return TabLayoutChoice::AlongTheTop;
-    if (tab_settings.everything_in_sidebar)
-        return TabLayoutChoice::InTheSidebar;
     return tab_settings.vertical_tabs_position == WebView::VerticalTabsPosition::Right ? TabLayoutChoice::DownTheRightSide : TabLayoutChoice::DownTheLeftSide;
 }
 
@@ -740,7 +737,7 @@ void BrowserWindow::initialize_window_context_menu()
             // NB: The Arc layout implies the sidebar settings that go with it (see WebView::Settings::set_tab_settings()).
             tab_settings.sidebar_layout = choice == TabLayoutChoice::Arc ? WebView::SidebarLayout::Arc : WebView::SidebarLayout::Classic;
             tab_settings.vertical_tabs_enabled = choice != TabLayoutChoice::AlongTheTop;
-            tab_settings.everything_in_sidebar = choice == TabLayoutChoice::InTheSidebar;
+            tab_settings.everything_in_sidebar = choice == TabLayoutChoice::Arc;
             if (choice == TabLayoutChoice::DownTheLeftSide)
                 tab_settings.vertical_tabs_position = WebView::VerticalTabsPosition::Left;
             else if (choice == TabLayoutChoice::DownTheRightSide)
@@ -751,7 +748,6 @@ void BrowserWindow::initialize_window_context_menu()
     add_tab_layout("Along the &Top", TabLayoutChoice::AlongTheTop);
     add_tab_layout("Down the &Left Side", TabLayoutChoice::DownTheLeftSide);
     add_tab_layout("Down the &Right Side", TabLayoutChoice::DownTheRightSide);
-    add_tab_layout("In the &Sidebar", TabLayoutChoice::InTheSidebar);
     add_tab_layout("In a Sidebar That &Hides", TabLayoutChoice::Arc);
 }
 

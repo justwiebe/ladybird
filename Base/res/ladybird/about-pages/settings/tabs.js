@@ -38,7 +38,7 @@ const loadFeatures = features => {
 const tabLayout = () => {
     if (TAB_SETTINGS.sidebarLayout === "arc") return "arc";
     if (!TAB_SETTINGS.verticalTabsEnabled) return "horizontal";
-    return TAB_SETTINGS.everythingInSidebar ? "sidebar" : "vertical";
+    return TAB_SETTINGS.everythingInSidebar ? "arc" : "vertical";
 };
 
 const loadSettings = settings => {
@@ -74,7 +74,7 @@ for (const input of tabLayoutInputs) {
         // The Arc layout implies everything in the sidebar, on the left, expanding on hover.
         TAB_SETTINGS.sidebarLayout = input.value === "arc" ? "arc" : "classic";
         TAB_SETTINGS.verticalTabsEnabled = input.value !== "horizontal";
-        TAB_SETTINGS.everythingInSidebar = input.value === "sidebar" || input.value === "arc";
+        TAB_SETTINGS.everythingInSidebar = input.value === "arc";
         if (input.value === "arc") {
             TAB_SETTINGS.verticalTabsExpandOnHover = true;
             TAB_SETTINGS.verticalTabsPosition = "left";

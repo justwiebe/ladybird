@@ -445,9 +445,12 @@ static constexpr Optional<SidebarLayout> sidebar_layout_from_string(StringView l
     return {};
 }
 
-// The Arc layout is made of the sidebar settings it implies, so that everything that reads them follows it.
+// The Arc layout is made of the sidebar settings it implies, so that everything that reads them follows it. Everything
+// in the sidebar is no longer a layout of its own, so settings saved with it get the Arc layout instead.
 static void apply_sidebar_layout(TabSettings& tab_settings)
 {
+    if (tab_settings.vertical_tabs_enabled && tab_settings.everything_in_sidebar)
+        tab_settings.sidebar_layout = SidebarLayout::Arc;
     if (tab_settings.sidebar_layout != SidebarLayout::Arc)
         return;
     tab_settings.vertical_tabs_enabled = true;
