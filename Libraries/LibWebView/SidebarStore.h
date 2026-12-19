@@ -7,6 +7,9 @@
 #pragma once
 
 #include <AK/ByteBuffer.h>
+#include <AK/Function.h>
+#include <AK/HashMap.h>
+#include <AK/HashTable.h>
 #include <AK/NonnullOwnPtr.h>
 #include <AK/Optional.h>
 #include <AK/RefPtr.h>
@@ -15,13 +18,14 @@
 #include <LibDatabase/Forward.h>
 #include <LibURL/URL.h>
 #include <LibWebView/Export.h>
+#include <LibWebView/Settings.h>
 
 namespace WebView {
 
 using SidebarItemId = i64;
 using SidebarSpaceId = i64;
 
-// Until there are spaces, every pinned item belongs to this one.
+// The space that every store starts with, and that the pinned items from before there were spaces belong to.
 static constexpr SidebarSpaceId DEFAULT_SIDEBAR_SPACE_ID = 1;
 
 enum class SidebarItemKind : u8 {
@@ -73,6 +77,24 @@ struct SidebarRow {
     size_t depth { 0 };
 };
 
+// A named set of pinned items and tabs, of which each window shows one. Its color is one of the color themes' tints,
+// which the window's sidebar takes on while it shows the space. Neutral follows the application's color theme.
+struct WEBVIEW_API SidebarSpace {
+    // The emoji or the few characters that stand for the space in its switcher, or else its name's first letter.
+    String display_icon() const;
+
+    SidebarSpaceId id { 0 };
+    String name;
+    String icon;
+    ColorTheme color { ColorTheme::Neutral };
+    // The space's place among the spaces, from 0.
+    i64 order { 0 };
+};
+
+// The keys that the session store gives its windows and tabs, by which the store remembers which space each shows.
+using SidebarSessionWindowKey = i64;
+using SidebarSessionTabKey = i64;
+
 // Holds the tree of Favorites and pinned items, in memory and, unless it is memory only, in the database, which every
 // change is written to at once.
 class WEBVIEW_API SidebarStore {
@@ -89,7 +111,12 @@ public:
 
     ~SidebarStore();
 
+    // NB: The store that the browser's sidebar and its settings page share, once the browser has made it.
+    static SidebarStore* the() { return s_the; }
+    static void set_the(SidebarStore* store) { s_the = store; }
+
     bool is_persistent() const { return m_database; }
+    // Whether there are no items. There is always at least one space.
     bool is_empty() const { return m_items.is_empty(); }
 
     Optional<SidebarItem const&> item(SidebarItemId) const;
@@ -104,8 +131,9 @@ public:
     };
     // The items of a location and of the folders in it, depth first, with each folder before its contents.
     Vector<SidebarRow> rows(SidebarLocation, IncludeCollapsed = IncludeCollapsed::Yes) const;
-    // Every tab, the Favorites first and then the pinned tabs, in the order the sidebar shows them.
-    Vector<SidebarItemId> tabs_in_sidebar_order() const;
+    // Every tab, the Favorites first and then the pinned tabs, in the order the sidebar shows them: those of one space,
+    // or of every space, space by space.
+    Vector<SidebarItemId> tabs_in_sidebar_order(Optional<SidebarSpaceId> = {}) const;
     Optional<SidebarItemId> find_tab_with_home_url(URL::URL const&) const;
 
     // An index past the end of the location puts the item at its end.
@@ -123,17 +151,59 @@ public:
     void set_icon(SidebarItemId, Optional<ByteBuffer>);
     void set_collapsed(SidebarItemId, bool);
 
+    // The spaces, in order.
+    Vector<SidebarSpace> const& spaces() const { return m_spaces; }
+    Optional<SidebarSpace const&> space(SidebarSpaceId) const;
+    bool has_space(SidebarSpaceId id) const { return space(id).has_value(); }
+    SidebarSpaceId first_space_id() const { return m_spaces.first().id; }
+    Optional<size_t> index_of_space(SidebarSpaceId) const;
+
+    // An index past the end puts the space last.
+    ErrorOr<SidebarSpaceId> add_space(String name, String icon, ColorTheme, Optional<size_t> index = {});
+    void set_space_name(SidebarSpaceId, String);
+    void set_space_icon(SidebarSpaceId, String);
+    void set_space_color(SidebarSpaceId, ColorTheme);
+    ErrorOr<void> move_space(SidebarSpaceId, size_t index);
+    // Removes the space with its pinned items and folders, and forgets which windows and tabs showed it. The last space
+    // stays. Returns the IDs of the items that were removed.
+    ErrorOr<Vector<SidebarItemId>> remove_space(SidebarSpaceId);
+
+    // Which space a session's window shows, and which space each of its tabs belongs to, so that launch restore brings
+    // them back on their spaces.
+    Optional<SidebarSpaceId> window_space(SidebarSessionWindowKey) const;
+    void set_window_space(SidebarSessionWindowKey, SidebarSpaceId);
+    Optional<SidebarSpaceId> tab_space(SidebarSessionTabKey) const;
+    void set_tab_space(SidebarSessionTabKey, SidebarSpaceId);
+    // Forgets the windows and tabs that the session no longer has.
+    void forget_session_keys_except(HashTable<SidebarSessionWindowKey> const& windows, HashTable<SidebarSessionTabKey> const& tabs);
+
+    // Called by those that change the spaces from outside the browser's windows, such as the settings page, for the
+    // windows to show the change.
+    Function<void()> on_spaces_changed_elsewhere;
+
 private:
     struct Statements {
         Database::StatementID upsert_item { 0 };
         Database::StatementID delete_item { 0 };
         Database::StatementID list_items { 0 };
+        Database::StatementID upsert_space { 0 };
+        Database::StatementID delete_space { 0 };
+        Database::StatementID list_spaces { 0 };
+        Database::StatementID upsert_window_space { 0 };
+        Database::StatementID delete_window_space { 0 };
+        Database::StatementID list_window_spaces { 0 };
+        Database::StatementID upsert_tab_space { 0 };
+        Database::StatementID delete_tab_space { 0 };
+        Database::StatementID list_tab_spaces { 0 };
     };
 
     SidebarStore() = default;
     SidebarStore(Database::Database&, Statements&&);
 
+    void load_spaces();
     void load_items();
+    void load_session_spaces();
+    void ensure_a_space();
 
     Optional<SidebarItem&> mutable_item(SidebarItemId);
     ErrorOr<void> validate_location(SidebarLocation, SidebarItemKind, Optional<SidebarItemId> moving_item = {}) const;
@@ -144,12 +214,23 @@ private:
 
     void persist(Vector<SidebarItemId> const&);
     void persist_removal(Vector<SidebarItemId> const&);
+    Optional<SidebarSpace&> mutable_space(SidebarSpaceId);
+    void sort_and_renumber_spaces();
+    void persist_spaces(Vector<SidebarSpaceId> const&);
+    void persist_all_spaces();
+
+    static SidebarStore* s_the;
 
     RefPtr<Database::Database> m_database;
     Statements m_statements;
 
     Vector<SidebarItem> m_items;
     SidebarItemId m_last_used_id { 0 };
+
+    Vector<SidebarSpace> m_spaces;
+    SidebarSpaceId m_last_used_space_id { 0 };
+    HashMap<SidebarSessionWindowKey, SidebarSpaceId> m_window_spaces;
+    HashMap<SidebarSessionTabKey, SidebarSpaceId> m_tab_spaces;
 };
 
 }

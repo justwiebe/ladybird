@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Array.h>
 #include <LibDatabase/Database.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
@@ -268,4 +269,188 @@ TEST_CASE(memory_only_stores_are_not_persistent)
     EXPECT(!store->is_persistent());
     auto database = create_database();
     EXPECT(create_store(database)->is_persistent());
+}
+
+TEST_CASE(a_store_starts_with_one_space)
+{
+    auto store = SidebarStore::create_memory_only();
+    EXPECT_EQ(store->spaces().size(), 1u);
+    EXPECT_EQ(store->first_space_id(), WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT_EQ(store->spaces()[0].name, "Personal"_string);
+    EXPECT_EQ(store->spaces()[0].display_icon(), "P"_string);
+    EXPECT(store->is_empty());
+
+    auto database = create_database();
+    auto persistent = create_store(database);
+    EXPECT_EQ(persistent->spaces().size(), 1u);
+    EXPECT_EQ(persistent->first_space_id(), WebView::DEFAULT_SIDEBAR_SPACE_ID);
+}
+
+TEST_CASE(spaces_are_created_renamed_and_reordered)
+{
+    auto database = create_database();
+    WebView::SidebarSpaceId work { 0 };
+    WebView::SidebarSpaceId travel { 0 };
+    {
+        auto store = create_store(database);
+        work = MUST(store->add_space("Work"_string, "💼"_string, WebView::ColorTheme::Harbor));
+        travel = MUST(store->add_space("Travel"_string, {}, WebView::ColorTheme::Lagoon, 0));
+        EXPECT_EQ(store->spaces().size(), 3u);
+        EXPECT_EQ(store->spaces()[0].id, travel);
+        EXPECT_EQ(store->spaces()[2].id, work);
+        EXPECT_EQ(store->space(work)->display_icon(), "💼"_string);
+        EXPECT_EQ(store->space(travel)->display_icon(), "T"_string);
+
+        store->set_space_name(work, "Office"_string);
+        store->set_space_icon(travel, "✈️"_string);
+        store->set_space_color(work, WebView::ColorTheme::Moss);
+        MUST(store->move_space(work, 0));
+        EXPECT_EQ(store->index_of_space(work), 0u);
+        EXPECT_EQ(store->index_of_space(travel), 1u);
+        EXPECT(store->move_space(9999, 0).is_error());
+    }
+
+    auto store = create_store(database);
+    EXPECT_EQ(store->spaces().size(), 3u);
+    EXPECT_EQ(store->spaces()[0].id, work);
+    EXPECT_EQ(store->spaces()[1].id, travel);
+    EXPECT_EQ(store->spaces()[2].id, WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT_EQ(store->space(work)->name, "Office"_string);
+    EXPECT_EQ(store->space(work)->color, WebView::ColorTheme::Moss);
+    EXPECT_EQ(store->space(travel)->icon, "✈️"_string);
+    for (size_t index = 0; index < 3; ++index)
+        EXPECT_EQ(store->spaces()[index].order, static_cast<i64>(index));
+
+    // New IDs follow those already used.
+    EXPECT(MUST(store->add_space("Next"_string, {}, WebView::ColorTheme::Neutral)) > work);
+}
+
+TEST_CASE(each_space_has_its_own_pinned_items)
+{
+    auto store = SidebarStore::create_memory_only();
+    auto personal = store->first_space_id();
+    auto work = MUST(store->add_space("Work"_string, {}, WebView::ColorTheme::Harbor));
+
+    auto favorite = add_tab(*store, SidebarLocation::favorites(), "https://mail.example/"sv);
+    auto personal_tab = add_tab(*store, SidebarLocation::pinned({}, personal), "https://news.example/"sv);
+    auto folder = MUST(store->add_folder(SidebarLocation::pinned({}, work), {}, "Projects"_string));
+    auto work_tab = add_tab(*store, SidebarLocation::pinned(folder, work), "https://tracker.example/"sv);
+
+    // A space's sidebar shows the Favorites, then its own pinned tabs.
+    EXPECT_EQ(store->tabs_in_sidebar_order(personal), (Vector<SidebarItemId> { favorite, personal_tab }));
+    EXPECT_EQ(store->tabs_in_sidebar_order(work), (Vector<SidebarItemId> { favorite, work_tab }));
+    EXPECT_EQ(store->tabs_in_sidebar_order(), (Vector<SidebarItemId> { favorite, personal_tab, work_tab }));
+
+    // A folder holds only items of its own space, and there is no space that doesn't exist.
+    EXPECT(store->move_item(personal_tab, SidebarLocation::pinned(folder, personal), 0).is_error());
+    EXPECT(store->add_tab(SidebarLocation::pinned({}, 9999), {}, "Tab"_string, url("https://example.org/"sv)).is_error());
+
+    // A pinned tab moves to another space, and a folder takes its contents along.
+    MUST(store->move_item(personal_tab, SidebarLocation::pinned({}, work), 0));
+    EXPECT_EQ(store->item(personal_tab)->space_id, work);
+    MUST(store->move_item(folder, SidebarLocation::pinned({}, personal), 0));
+    EXPECT_EQ(store->item(work_tab)->space_id, personal);
+    EXPECT_EQ(store->tabs_in_sidebar_order(personal), (Vector<SidebarItemId> { favorite, work_tab }));
+}
+
+TEST_CASE(removing_a_space_removes_its_items_but_not_the_favorites)
+{
+    auto database = create_database();
+    auto store = create_store(database);
+    auto personal = store->first_space_id();
+    auto work = MUST(store->add_space("Work"_string, {}, WebView::ColorTheme::Harbor));
+
+    auto favorite = add_tab(*store, SidebarLocation::favorites(), "https://mail.example/"sv);
+    auto personal_tab = add_tab(*store, SidebarLocation::pinned({}, personal), "https://news.example/"sv);
+    auto folder = MUST(store->add_folder(SidebarLocation::pinned({}, work), {}, "Projects"_string));
+    auto in_folder = add_tab(*store, SidebarLocation::pinned(folder, work), "https://tracker.example/"sv);
+    auto work_tab = add_tab(*store, SidebarLocation::pinned({}, work), "https://docs.example/"sv);
+
+    store->set_window_space(10, work);
+    store->set_window_space(11, personal);
+    store->set_tab_space(20, work);
+    store->set_tab_space(21, personal);
+
+    auto removed = MUST(store->remove_space(work));
+    EXPECT_EQ(removed.size(), 3u);
+    for (auto id : { folder, in_folder, work_tab })
+        EXPECT(!store->contains(id));
+    EXPECT(store->contains(favorite));
+    EXPECT(store->contains(personal_tab));
+    EXPECT(!store->has_space(work));
+    EXPECT(!store->window_space(10).has_value());
+    EXPECT_EQ(store->window_space(11), personal);
+    EXPECT(!store->tab_space(20).has_value());
+    EXPECT_EQ(store->tab_space(21), personal);
+
+    // The last space stays.
+    EXPECT(store->remove_space(personal).is_error());
+    EXPECT(store->remove_space(9999).is_error());
+
+    auto reopened = create_store(database);
+    EXPECT_EQ(reopened->spaces().size(), 1u);
+    EXPECT(reopened->contains(favorite));
+    EXPECT(!reopened->contains(work_tab));
+    EXPECT(!reopened->window_space(10).has_value());
+    EXPECT(!reopened->tab_space(20).has_value());
+}
+
+TEST_CASE(windows_and_tabs_keep_their_spaces)
+{
+    auto database = create_database();
+    WebView::SidebarSpaceId work { 0 };
+    {
+        auto store = create_store(database);
+        work = MUST(store->add_space("Work"_string, {}, WebView::ColorTheme::Harbor));
+        store->set_window_space(1, work);
+        store->set_window_space(2, store->first_space_id());
+        store->set_tab_space(100, work);
+        store->set_tab_space(101, store->first_space_id());
+        store->set_tab_space(102, work);
+        store->set_tab_space(102, store->first_space_id());
+    }
+
+    auto store = create_store(database);
+    EXPECT_EQ(store->window_space(1), work);
+    EXPECT_EQ(store->window_space(2), WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT_EQ(store->tab_space(100), work);
+    EXPECT_EQ(store->tab_space(102), WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT(!store->tab_space(103).has_value());
+
+    // The windows and tabs that the session no longer has are forgotten.
+    HashTable<WebView::SidebarSessionWindowKey> windows;
+    windows.set(1);
+    HashTable<WebView::SidebarSessionTabKey> tabs;
+    tabs.set(100);
+    store->forget_session_keys_except(windows, tabs);
+    EXPECT(!store->window_space(2).has_value());
+    EXPECT(!store->tab_space(101).has_value());
+    EXPECT_EQ(store->tab_space(100), work);
+
+    auto reopened = create_store(database);
+    EXPECT(!reopened->window_space(2).has_value());
+    EXPECT(!reopened->tab_space(102).has_value());
+    EXPECT_EQ(reopened->window_space(1), work);
+}
+
+TEST_CASE(a_version_1_database_migrates_to_spaces)
+{
+    auto database = create_database();
+
+    // A store from before spaces, whose pinned items are in space 1, and one in a space that never existed.
+    auto migrations = to_array<Database::Migration>({
+        { .version = 1, .sql = "CREATE TABLE SidebarItems (id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL DEFAULT 0, parent_folder_id INTEGER NOT NULL DEFAULT 0, kind INTEGER NOT NULL, title TEXT NOT NULL, home_url TEXT NOT NULL, icon BLOB, item_order INTEGER NOT NULL, collapsed INTEGER NOT NULL DEFAULT 0);"sv },
+    });
+    EXPECT_EQ(MUST(database->migrate("Sidebar"sv, migrations)), Database::MigrationOutcome::Success);
+    MUST(database->execute_raw("INSERT INTO SidebarItems (id, space_id, kind, title, home_url, item_order) VALUES (1, 1, 0, 'Docs', 'https://docs.example/', 0), (2, 0, 0, 'Mail', 'https://mail.example/', 0), (3, 7, 0, 'Lost', 'https://lost.example/', 0);"sv));
+
+    auto store = create_store(database);
+    EXPECT_EQ(MUST(database->schema_version("Sidebar"sv)), Optional<u32> { 2u });
+    EXPECT_EQ(store->spaces().size(), 1u);
+    EXPECT_EQ(store->first_space_id(), WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT_EQ(store->item(1)->space_id, WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT(store->item(2)->is_favorite());
+    // An item of a space that is gone joins the first space.
+    EXPECT_EQ(store->item(3)->space_id, WebView::DEFAULT_SIDEBAR_SPACE_ID);
+    EXPECT_EQ(store->children_of(SidebarLocation::pinned()), (Vector<SidebarItemId> { 1, 3 }));
 }
