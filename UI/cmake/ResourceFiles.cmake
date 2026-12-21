@@ -80,6 +80,8 @@ set(ABOUT_SETTINGS_RESOURCES
     startup.js
     tabs.js
 )
+# Elytra:
+list(APPEND ABOUT_SETTINGS_RESOURCES spaces.js)
 list(TRANSFORM ABOUT_SETTINGS_RESOURCES PREPEND "${LADYBIRD_SOURCE_DIR}/Base/res/ladybird/about-pages/settings/")
 
 set(WEB_TEMPLATES
