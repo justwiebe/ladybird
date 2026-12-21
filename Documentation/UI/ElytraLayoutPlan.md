@@ -1,6 +1,6 @@
-# Arc-style layout for Ladybird: plan
+# Elytra layout for Ladybird: plan
 
-Status: phases 1 to 3 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: new code, files and docs use that name, and Arc only names the inspiration. Read the Upstream compatibility section before starting a phase.
+Status: phases 1 to 3 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
 
 ## 1. What Arc does (the parts we want)
 
@@ -35,16 +35,16 @@ Much of Arc's sidebar is already in `UI/Qt`:
 - **SessionStore** (SQLite) with windows, tab order, pinned state and a recently-closed stack.
 - **WebUI pages** (`Base/res/ladybird/about-pages/`: history, bookmarks, settings/tabs.js) to copy for `about:archive` and Space settings.
 
-What's missing: Spaces, separating Favorites from Pinned from Today, pinned entries that persist and remember their home URL, sidebar folders for tabs, auto-archive, the Command Bar, Split View, Peek, Little Arc and profiles per Space.
+What's missing: Spaces, separating Favorites from Pinned from Today, pinned entries that persist and remember their home URL, sidebar folders for tabs, auto-archive, the Command Bar, Split View, Peek, a mini window like Little Arc, and profiles per Space.
 
 ## 3. Changes, in phases
 
-Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Arc layout". Phases 5 to 7 add the bigger features.
+Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Elytra layout". Phases 5 to 7 add the bigger features.
 
-### Phase 1: "Arc layout" preset and the page card
+### Phase 1: "Elytra layout" preset and the page card
 
-- Add a `sidebar_layout` setting (`Classic`, `Arc`) to `LibWebView/Settings.{h,cpp}`. `Arc` implies vertical tabs on the left, `everything_in_sidebar`, and expand-on-hover while collapsed. Expose it in `about-pages/settings/tabs.js`.
-- **Page as an inset card**: with the Arc layout, draw a margin of about 8 px around `m_stacked_widget` in the sidebar color, with rounded corners on the page. Look at `PageHost`/`PageHostMac.mm`, since native page surfaces need clipping, and at `ChromeStyle.cpp`.
+- Add a `sidebar_layout` setting (`Classic`, `Elytra`) to `LibWebView/Settings.{h,cpp}`. `Elytra` implies vertical tabs on the left, `everything_in_sidebar`, and expand-on-hover while collapsed. Expose it in `about-pages/settings/tabs.js`.
+- **Page as an inset card**: with the Elytra layout, draw a margin of about 8 px around `m_stacked_widget` in the sidebar color, with rounded corners on the page. Look at `PageHost`/`PageHostMac.mm`, since native page surfaces need clipping, and at `ChromeStyle.cpp`.
 - **Hide the sidebar fully**: today it collapses to a 52 px rail. Add a hidden state (0 px) whose slide-out you trigger from the left edge. This reuses the hover-expand machinery in `TabWidget` (`update_vertical_tabs_hover_layout`).
 - Update `Documentation/UI/QuietDesign.md` in the same change (its rule: the doc and the canvas never drift apart).
 
@@ -58,12 +58,12 @@ Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Arc layo
   - Folders: created, renamed and deleted from the context menus (tab: Move to Folder → New Folder…; folder; divider), nestable, collapse state persisted. Tabs are dragged in and out, or moved with Move to Folder. Deleting a folder deletes what's in it: its tabs that loaded stay, in Today, and the rest close.
   - Favorites: drag onto the grid, or Add to Favorites in the tab's menu. With no Favorites yet, the menu is the way in, as the empty grid has no height to drop on.
   - Today: the divider's Clear button closes every Today tab. If the current tab is in Today, a pinned tab takes over first, or a new tab if there is none.
-- [x] **UI**: the Arc sidebar keeps `TabBar` (see "Widget" below). Its vertical layout has three regions in the Arc layout: the Favorites grid (the pinned tile grid, `PinnedRegion`), the pinned rows with folder rows between them (`TabBar::SidebarSections`), the divider with Clear, and the Today list.
+- [x] **UI**: the Elytra sidebar keeps `TabBar` (see "Widget" below). Its vertical layout has three regions in the Elytra layout: the Favorites grid (the pinned tile grid, `PinnedRegion`), the pinned rows with folder rows between them (`TabBar::SidebarSections`), the divider with Clear, and the Today list.
 - [x] **SessionStore**: `SessionTabs.sidebar_item_id` ties a live tab to its item, written at once like the pin. Launch restore brings pinned items back unloaded and bound to their items. A window shows every item: one that has no tab yet gets an unloaded tab for it.
-- **Widget**: the plan recommended a new `UI/Qt/Sidebar/SidebarView`. Phase 2 extends `TabBar` instead. Each pinned item is a pinned tab (loaded or not), so every row but the folders' is already a `QTabBar` tab. A second widget would have to rebuild what `TabBar` does for rows: close, audio, microphone and camera buttons, loading rings, title fades, hover and selection animation, cross-window drag, the slide-out and accessibility. Folders are painted rows between the pinned tabs, and a tab in a closed folder has no rect. Drops in the Arc layout show a marker line instead of moving the other tabs aside, so the drop code stays separate from the horizontal strip's. Revisit this if split view (phase 6) needs a row that holds several tabs.
+- **Widget**: the plan recommended a new `UI/Qt/Sidebar/SidebarView`. Phase 2 extends `TabBar` instead. Each pinned item is a pinned tab (loaded or not), so every row but the folders' is already a `QTabBar` tab. A second widget would have to rebuild what `TabBar` does for rows: close, audio, microphone and camera buttons, loading rings, title fades, hover and selection animation, cross-window drag, the slide-out and accessibility. Folders are painted rows between the pinned tabs, and a tab in a closed folder has no rect. Drops in the Elytra layout show a marker line instead of moving the other tabs aside, so the drop code stays separate from the horizontal strip's. Revisit this if split view (phase 6) needs a row that holds several tabs.
 - **Every window shows the same items**: Favorites and pinned items are application-wide, as in Arc. `Application::sidebar_items_changed()` has every non-private window sync: each item gets a tab (unloaded until it is selected), the pinned tabs follow the store's order, and a tab whose item is gone stays in Today if it has loaded, or closes if not. Private windows and popups don't show items: pinning there pins the tab as before. As a consequence, every Arc window keeps pinned tabs, so Launch restore with "Restore previous session" off brings back one window per window that was open at quit.
-- **Existing pinned tabs**: on switching to the Arc layout, a window's pinned tabs become Favorites, as they were tiles at the top of the sidebar, unless an item is already pinned at the tab's URL, which the tab then shows. Back in the other layouts, items' tabs stay pinned tiles. Unpinning one there deletes its item.
-- **`Cmd+D`**: in the Arc layout it pins or unpins the current tab, as in Arc (View → Pin Tab). Toggle Bookmark gives up the shortcut there and stays in the Bookmarks menu and the address field's star. The other layouts keep `Cmd+D` for bookmarks.
+- **Existing pinned tabs**: on switching to the Elytra layout, a window's pinned tabs become Favorites, as they were tiles at the top of the sidebar, unless an item is already pinned at the tab's URL, which the tab then shows. Back in the other layouts, items' tabs stay pinned tiles. Unpinning one there deletes its item.
+- **`Cmd+D`**: in the Elytra layout it pins or unpins the current tab, as in Arc (View → Pin Tab). Toggle Bookmark gives up the shortcut there and stays in the Bookmarks menu and the address field's star. The other layouts keep `Cmd+D` for bookmarks.
 - Deferred: dragging folders themselves; dragging a tab from another window straight into the pinned items (it lands in Today); a drop zone for the first Favorite; opening a closed folder when its tab is selected from elsewhere (as with `Cmd+1…9`); showing the pinned items of spaces other than space 1.
 
 ### Phase 3: Spaces (done)
@@ -85,7 +85,7 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#space
 - **Shared logic** in LibWebView, so you can unit-test it:
   - `CommandBarProvider` feeds the existing `AutocompleteMuxer` with two new candidate kinds: **open tabs** (rank an open tab above opening a duplicate) and **commands**.
   - `CommandRegistry`: a named list of commands, each `{ id, title, keywords, enabled(), run() }`. Fill it from the existing `QAction`s in `ApplicationActions.cpp`, plus new ones: Copy URL, Pin/Unpin, Move to Space…, Switch to Space…, New Space, Clear Today, View Archive, Toggle Sidebar, Split with…, and so on.
-- `Cmd+L` opens the Command Bar seeded with the current URL, selected. With the Arc layout the sidebar address field becomes a display that opens the bar when clicked.
+- `Cmd+L` opens the Command Bar seeded with the current URL, selected. With the Elytra layout the sidebar address field becomes a display that opens the bar when clicked.
 - Retire or fold in `AllTabsPopover`. The "one way to do a thing" principle says one search surface.
 
 ### Phase 5: Auto-archive
@@ -100,10 +100,10 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#space
 - The focused pane drives `m_toolbar->bind(...)` and the address display. The sidebar row shows the split as one row with segments.
 - **Risks**: reparenting `Tab` between the stack and splitters; several visible native page surfaces (`PageHostMac.mm`, `NativeWindowContainer`); find-in-page, DevTools and the accessibility tree each assume one current tab. Spike the native page hosting first.
 
-### Phase 7: Peek and Little Arc
+### Phase 7: Peek and the mini window
 
 - **Peek**: Shift-click, or a cross-site link from a pinned tab, opens a `Tab` in a floating card over the page (reuse `PageCard`/`Popover` elevation), with Close (Esc) and "Open as tab".
-- **Little Arc**: a small `BrowserWindow` mode with no sidebar and a compact header. It is used by `ExternalURLHandler` for links from other apps, with "Move to <Space>".
+- **Mini window**, like Little Arc: a small `BrowserWindow` mode with no sidebar and a compact header. It is used by `ExternalURLHandler` for links from other apps, with "Move to <Space>".
 
 ### Deferred: profiles per Space
 
@@ -124,7 +124,7 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#space
 5. Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).
 6. Auto-archive and `about:archive`.
 7. Split View spike, then implementation.
-8. Peek, then Little Arc.
+8. Peek, then the mini window.
 
 ## 6. Upstream compatibility
 
@@ -141,9 +141,8 @@ Phase 3's hooks in upstream files: `BrowserWindow.h` (forward declaration, acces
 
 ### Known debt
 
-To be extracted or renamed in a follow-up cleanup phase:
+To be extracted in a follow-up cleanup phase:
 
 - Phase 1 and 2 code inside `UI/Qt/TabBar.cpp` (about +986 lines) and `UI/Qt/BrowserWindow.cpp` (about +648 lines), to move into `UI/Qt/Elytra/` behind hooks.
 - Phase 2's Sessions schema bump to version 15 (`SessionTabs.sidebar_item_id`), to move into an Elytra-owned table keyed by session tab id, like `SidebarTabSpaces`.
 - Phase 1 and 2 edits to QuietDesign.md's paragraphs (the Sidebar that hides rows), to move into ElytraLayout.md.
-- Phase 1 and 2 identifiers still named Arc: `SidebarLayout::Arc`, the stored setting value `"arc"`, `apply_sidebar_layout` comments, `arc_sidebar_is_active()` and other `arc_` names, "Arc layout" in docs, comments and tests, and this plan's own title and file name. Rename them in a pass that keeps reading the old `"arc"` value.

@@ -1,6 +1,6 @@
 # Elytra layout
 
-The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Sidebar that hides", and phases 1 and 2 still name it `SidebarLayout::Arc` in code (see the plan's Known debt). [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on, and follows Quiet's rules unless it says otherwise.
+The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Sidebar that hides", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on, and follows Quiet's rules unless it says otherwise.
 
 ## Sidebar chrome
 
@@ -70,4 +70,4 @@ A window tints its chrome with the color of the space it shows. This bends Quiet
 - `Base/res/ladybird/about-pages/settings/spaces.js`: the Spaces card, which builds itself into the Appearance panel.
 - `UI/Qt/TabBar.cpp` places the toggle in the top row and leaves the all-tabs and bookmarks buttons out of the footer, in `// Elytra:` hooks in `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `rebuild_layout_for_vertical_tabs()` and `minimum_vertical_tabs_expanded_width()`. `WindowToolbar::set_feedback_button_allowed()` keeps the feedback button out.
 - `UI/Qt/Elytra/`: `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint). `Sources.cmake` lists them.
-- Upstream files only get thin hooks, each marked `// Elytra:` (`<!-- Elytra: -->` in HTML, `# Elytra:` in CMake). See the plan's Upstream compatibility section.
+- Upstream files only get thin hooks, each marked `// Elytra:` (`<!-- Elytra: -->` in HTML, `# Elytra:` in CMake). See the [plan's Upstream compatibility section](ElytraLayoutPlan.md#6-upstream-compatibility).
