@@ -1,6 +1,6 @@
 # Arc-style layout for Ladybird: plan
 
-Status: phases 1 and 2 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes.
+Status: phases 1 to 3 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: new code, files and docs use that name, and Arc only names the inspiration. Read the Upstream compatibility section before starting a phase.
 
 ## 1. What Arc does (the parts we want)
 
@@ -66,13 +66,18 @@ Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Arc layo
 - **`Cmd+D`**: in the Arc layout it pins or unpins the current tab, as in Arc (View → Pin Tab). Toggle Bookmark gives up the shortcut there and stays in the Bookmarks menu and the address field's star. The other layouts keep `Cmd+D` for bookmarks.
 - Deferred: dragging folders themselves; dragging a tab from another window straight into the pinned items (it lands in Today); a drop zone for the first Favorite; opening a closed folder when its tab is selected from elsewhere (as with `Cmd+1…9`); showing the pinned items of spaces other than space 1.
 
-### Phase 3: Spaces
+### Phase 3: Spaces (done)
 
-- **Model**: `Space { id, name, icon (emoji or symbol), color, order, profile_id (later) }` in `SidebarStore`. Each window has a current space. `SessionStore` tabs gain `space_id`.
-- **Switching**: `TabWidget` shows only the current space's tabs. Every `Tab` stays in `m_stacked_widget`, and switching selects the space's last active tab. Add a space switcher row at the foot of the sidebar (`sidebar_footer_reserved_height` already reserves room), `Ctrl+1…9` actions in `ApplicationActions.cpp`, and a horizontal two-finger swipe on the sidebar (`WheelInput.cpp` already parses wheel phases).
-- **Theming**: tint the sidebar with the space's color. This conflicts with Quiet's "color only where it means something / accent means you are here". Argue that a space's color is meaning (identity) and keep it a low-saturation tint, never the accent. Write this down in QuietDesign.md.
-- **Move tab to space**: a context menu item (`ContextMenus.cpp`) and a Command Bar command.
-- **Space management**: create, rename, recolor and delete from the context menu on the switcher, plus a settings section.
+The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#spaces). The code is in `UI/Qt/Elytra/`, `LibWebView/SidebarStore` and `LibWebView/WebUI/ElytraSpacesSettings`.
+
+- [x] **Model**: `SidebarSpace { id, name, icon, color, order }` in `SidebarStore`, in the store's own tables and its own `Sidebar` schema version (version 2). Every store has at least one space. The first is "Personal" (space 1), which the phase 2 items already belonged to. The color is one of the color themes' names, and Neutral follows the application's theme. The profile column is left out until per-space profiles are designed. Tests: `Tests/LibWebView/TestSidebarStore.cpp` (create, rename, reorder, delete with items, per-space items, session keys, migration from version 1).
+- [x] **Per-window space**: kept in `SidebarWindowSpaces`, and each tab's space in `SidebarTabSpaces`, both keyed by the session store's ids rather than added as columns on the Sessions tables. Launch restore brings windows back on their spaces.
+- [x] **Switching**: `ElytraSpaces` keeps the tabs of the spaces that aren't shown alive, but out of the tab strip. The strip, and so `TabBar` and `BrowserWindow`, only ever sees the Favorites and the shown space's tabs, which keeps the changes to those files to a few hooks. Switching selects the space's last selected tab, or its first Today tab, or a new tab. There is a switcher row centered in the sidebar's footer, Control+1…9 on macOS (⌘1…9 stays with tabs) and Ctrl+Shift+1…9 elsewhere (Ctrl+1…9 and Linux's Alt+1…9 stay with tabs), and a two-finger swipe across the tab list with a 220 ms slide, or an instant switch with reduced motion.
+- [x] **Theming**: the chrome's `strip`, `sidebar`, `separator` and `divider` take the space's hue at low saturation, keeping their lightness. The accent, text, selected tab and address field don't change, and the chrome stays neutral with increased contrast. `ElytraTheme` carries the tint in the window's chrome palette, through two hooks in `Theme.cpp`.
+- [x] **Move tab to space**: the tab menu's Move to Space ▸, and dropping a tab on a space's icon in the switcher. A pinned tab moves with its item in every window. The Command Bar command comes with phase 4.
+- [x] **Space management**: the switcher's context menu (New, Edit, Color, Move Left/Right, Delete) and a Spaces card in about:settings (Appearance). Deleting asks first, deletes the space's pinned items and closes its tabs in every window (they can be reopened from History), and its windows go to the neighboring space. The last space stays.
+- Tests: the store tests above, and `TestBrowserUI` cases for switching, moving tabs and deleting a space.
+- Deferred: per-space profiles; showing the other spaces' tabs to extensions (they're left out of the Hub's window reports); beforeunload for those tabs when their window closes; live updates of an open settings page (it fetches the list again when it comes back into view); keyboard focus in the switcher row.
 
 ### Phase 4: Command Bar
 
@@ -115,8 +120,30 @@ Each phase can ship on its own behind a setting. Phases 1 to 4 are the "Arc layo
 1. Settings and preset, hidden sidebar state, page card.
 2. ~~`SidebarStore` and `SidebarView` with Favorites, Pinned and Today, no folders.~~ Done, in `TabBar` rather than a `SidebarView`.
 3. ~~Folders, drag/drop, persisting pinned home URLs.~~ Done.
-4. Spaces (model, switcher, shortcuts, move tab), then theming.
+4. ~~Spaces (model, switcher, shortcuts, move tab), then theming.~~ Done.
 5. Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).
 6. Auto-archive and `about:archive`.
 7. Split View spike, then implementation.
 8. Peek, then Little Arc.
+
+## 6. Upstream compatibility
+
+This fork keeps merging upstream Ladybird, which changes `UI/Qt/TabBar.cpp` about twice a day and `BrowserWindow.cpp` nearly as often. Code added inside those files conflicts constantly, so every phase from 3 on follows these rules:
+
+- **New files for Elytra code**: Qt code goes under `UI/Qt/Elytra/` (listed in `UI/Qt/Elytra/Sources.cmake`), and shared logic goes in LibWebView, in files of its own (such as `SidebarStore` and `WebUI/ElytraSpacesSettings`). Name new classes, files and namespaces after Elytra, never Arc.
+- **Thin hooks only in upstream files**: a member, an include, or a one-line call at a well-defined point. Prefer composition, signals, observers and event filters to editing upstream functions. Mark each hook `// Elytra:` (`# Elytra:` in CMake, `<!-- Elytra: -->` in HTML) so merges can find them with `git grep -n "Elytra:"`.
+- **Elytra-owned schema**: Elytra data lives in its own tables with its own version row (`SidebarStore`'s `Sidebar` row in `SchemaVersions`) and its own migrations. Never bump the Sessions schema for it, and never add columns to upstream tables. Key Elytra rows by upstream ids (session window and tab ids) instead.
+- **Elytra docs in [ElytraLayout.md](ElytraLayout.md)**: don't edit QuietDesign.md's paragraphs for Elytra. At most, add a one-line pointer there.
+- **Settings that merge cleanly**: a settings section builds itself from its own script (as `settings/spaces.js` does) and its own WebUI handler file, so the upstream page and `SettingsUI.cpp` get one hook line each.
+- **Sync with upstream often**: `git remote add upstream https://github.com/LadybirdBrowser/ladybird.git`, then `git fetch upstream && git merge upstream/master`. Merge, don't rebase, as master is pushed.
+
+Phase 3's hooks in upstream files: `BrowserWindow.h` (forward declaration, accessor, member), `BrowserWindow.cpp` (include, construction, `sync_with_sidebar_store()`, `sync_session_tab_order()`, and the last-tab checks in `close_tab()` and `move_tab_to_window()`), `TabBar.h`/`TabBar.cpp` (`set_sidebar_space_id()`, `dragged_tab()`), `Tab.cpp` (Move to Space in the tab menu), `Theme.cpp` (the space tint in `chrome_palette()` and `chrome()`), `SettingsUI.cpp` (the Spaces interfaces), `settings.html` (the script), and the CMake lists (`UI/Qt/CMakeLists.txt`, `Libraries/LibWebView/CMakeLists.txt`, `UI/cmake/ResourceFiles.cmake`). Phase 3 also changed phase 2's own `SidebarLocation::pinned()` calls in `BrowserWindow.cpp` and `TabBar.cpp` to name the shown space.
+
+### Known debt
+
+To be extracted or renamed in a follow-up cleanup phase:
+
+- Phase 1 and 2 code inside `UI/Qt/TabBar.cpp` (about +986 lines) and `UI/Qt/BrowserWindow.cpp` (about +648 lines), to move into `UI/Qt/Elytra/` behind hooks.
+- Phase 2's Sessions schema bump to version 15 (`SessionTabs.sidebar_item_id`), to move into an Elytra-owned table keyed by session tab id, like `SidebarTabSpaces`.
+- Phase 1 and 2 edits to QuietDesign.md's paragraphs (the Sidebar that hides rows), to move into ElytraLayout.md.
+- Phase 1 and 2 identifiers still named Arc: `SidebarLayout::Arc`, the stored setting value `"arc"`, `apply_sidebar_layout` comments, `arc_sidebar_is_active()` and other `arc_` names, "Arc layout" in docs, comments and tests, and this plan's own title and file name. Rename them in a pass that keeps reading the old `"arc"` value.
