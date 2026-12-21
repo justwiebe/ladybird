@@ -9,15 +9,25 @@
 
 #include "BrowserTest.h"
 #include <AK/AnyOf.h>
+#include <LibURL/Parser.h>
 #include <LibURL/URL.h>
 #include <LibWebView/SidebarStore.h>
+#include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/LocationEdit.h>
+#include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/WindowToolbar.h>
 
+#include <QAction>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QToolButton>
 #include <QtCore/qtestsupport_core.h>
@@ -355,4 +365,198 @@ TEST_CASE(elytra_deleting_a_space_closes_its_tabs)
 
     window.close();
     set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+static URL::URL parse_url(StringView spec)
+{
+    return URL::Parser::basic_parse(spec).release_value();
+}
+
+// The window's action that a shortcut runs.
+static QAction* action_with_shortcut(BrowserWindow& window, QKeySequence const& shortcut)
+{
+    for (auto* action : window.actions()) {
+        if (action->isEnabled() && action->shortcuts().contains(shortcut))
+            return action;
+    }
+    return nullptr;
+}
+
+static void press_key(QWidget& widget, int key, QString const& text = {})
+{
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, text);
+    QApplication::sendEvent(&widget, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+    QApplication::sendEvent(&widget, &release);
+}
+
+static void type_text(QLineEdit& field, QString const& text)
+{
+    for (auto character : text)
+        press_key(field, 0, QString(character));
+}
+
+static BrowserWindow& new_active_window(Vector<URL::URL> const& urls)
+{
+    auto& window = Application::the().new_window(urls);
+    VERIFY(QTest::qWaitFor([&] { return Application::the().active_window_if_any() == &window; }));
+    return window;
+}
+
+TEST_CASE(elytra_command_bar_opens_on_ctrl_t_and_switches_to_an_open_tab)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& window = new_active_window({ parse_url("data:text/html,<title>Unicorn Ranch</title>"sv), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    auto* unicorn = window.tab_at(0);
+    VERIFY(QTest::qWaitFor([&] { return unicorn->title() == "Unicorn Ranch"; }));
+    window.activate_tab(1);
+    auto tab_count = window.tab_count();
+
+    // Ctrl/Cmd+T opens the bar, and New Tab, for a blank tab, moves to Ctrl/Cmd+Alt+N.
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_T));
+    VERIFY(action);
+    EXPECT_EQ(action->objectName(), "LadybirdElytraCommandBarAction");
+    EXPECT_EQ(Application::the().new_tab_action()->shortcut(), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N));
+    action->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar);
+    EXPECT(bar->isVisible());
+    EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::NewTab);
+    EXPECT(bar->field().text().isEmpty());
+    EXPECT(bar->results().is_empty());
+
+    // Typing an open tab's title finds it first, and Return switches to it rather than opening a new tab.
+    type_text(bar->field(), "unicorn");
+    VERIFY(!bar->results().is_empty());
+    EXPECT(bar->results().first().switches_to_tab());
+    EXPECT_EQ(bar->selected_index(), 0u);
+    press_key(bar->field(), Qt::Key_Return);
+    EXPECT_EQ(window.current_tab(), unicorn);
+    EXPECT_EQ(window.tab_count(), tab_count);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+
+    // Esc closes it.
+    action->trigger();
+    EXPECT(bar->isVisible());
+    press_key(bar->field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+
+    window.close();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_command_bar_edits_the_address)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& window = new_active_window({ parse_url("data:text/html,<title>Before</title>"sv) });
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    auto* tab = window.current_tab();
+    VERIFY(QTest::qWaitFor([&] { return tab->title() == "Before"; }));
+    auto tab_count = window.tab_count();
+
+    // Ctrl/Cmd+L opens the bar on the address, selected.
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_L));
+    VERIFY(action);
+    action->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar && bar->isVisible());
+    EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::EditLocation);
+    auto address = qstring_from_ak_string(WebView::url_for_editing(tab->url()));
+    EXPECT_EQ(bar->field().text(), address);
+    EXPECT_EQ(bar->field().selectedText(), address);
+    press_key(bar->field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+
+    // A click on the address field in the sidebar opens it the same way.
+    tab->view().setFocus();
+    auto& field = tab->location_edit();
+    QMouseEvent press(QEvent::MouseButtonPress, field.rect().center(), field.mapToGlobal(field.rect().center()), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&field, &press);
+    VERIFY(bar->isVisible());
+    EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::EditLocation);
+    EXPECT_EQ(bar->field().text(), address);
+
+    // Return loads what was typed in the same tab.
+    type_text(bar->field(), "data:text/html,<title>After</title>");
+    press_key(bar->field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return tab->title() == "After"; }));
+    EXPECT_EQ(window.current_tab(), tab);
+    EXPECT_EQ(window.tab_count(), tab_count);
+
+    window.close();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_command_bar_runs_commands)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& store = Application::sidebar_store();
+    auto work = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Lagoon));
+    Application::the().sidebar_items_changed();
+
+    auto& window = new_active_window({ URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_T));
+    VERIFY(action);
+
+    // ">" lists commands, and Return runs the one selected.
+    action->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar);
+    type_text(bar->field(), ">");
+    VERIFY(!bar->results().is_empty());
+    EXPECT(all_of(bar->results(), [](auto const& result) { return result.kind == WebView::ElytraCommandBarResultKind::Command; }));
+
+    type_text(bar->field(), " switch to space: work");
+    VERIFY(!bar->results().is_empty());
+    EXPECT_EQ(bar->results().first().command_id, MUST(String::formatted("switch-to-space:{}", work)));
+    press_key(bar->field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_spaces().current_space_id() == work; }));
+
+    // Tab completes a command that asks for more, which then lists the commands it leads to.
+    action->trigger();
+    type_text(bar->field(), "switch to sp");
+    VERIFY(!bar->results().is_empty());
+    EXPECT_EQ(bar->results().first().command_id, "switch-to-space"sv);
+    press_key(bar->field(), Qt::Key_Tab);
+    EXPECT_EQ(bar->field().text(), "> Switch to Space");
+    press_key(bar->field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return bar->isVisible() && bar->field().text() == "> Switch to Space: "; }));
+    auto switch_to_personal = MUST(String::formatted("switch-to-space:{}", store.first_space_id()));
+    EXPECT(any_of(bar->results(), [&](auto const& result) { return result.command_id == switch_to_personal; }));
+    press_key(bar->field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+
+    // Search Tabs… opens the bar on the window's tabs alone.
+    Application::the().search_tabs_action()->trigger();
+    VERIFY(bar->isVisible());
+    EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::SearchTabs);
+    EXPECT(!bar->results().is_empty());
+    EXPECT(all_of(bar->results(), [](auto const& result) { return result.switches_to_tab(); }));
+    press_key(bar->field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+
+    window.close();
+    for (auto id : store.tabs_in_sidebar_order())
+        store.remove_item(id);
+    MUST(store.remove_space(work));
+    Application::the().sidebar_items_changed();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+// The other layouts keep Ctrl/Cmd+T for a blank tab, and have no Command Bar.
+TEST_CASE(other_layouts_open_a_blank_tab_on_ctrl_t)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    auto& window = new_active_window({ URL::about_blank() });
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_T));
+    VERIFY(action);
+    EXPECT_EQ(action, Application::the().new_tab_action());
+    auto tab_count = window.tab_count();
+    action->trigger();
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == tab_count + 1; }));
+    EXPECT(!ElytraCommandBar::existing_for_window(window));
+
+    window.close();
 }

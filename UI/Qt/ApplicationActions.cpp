@@ -17,6 +17,7 @@
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
 // Elytra:
+#include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/ExtensionShortcut.h>
 #include <UI/Qt/ExtensionWindow.h>
@@ -87,6 +88,8 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
 
     auto* file_menu = menu_bar->addMenu("&File");
     file_menu->addAction(m_new_tab_action);
+    // Elytra:
+    file_menu->addAction(m_command_bar_action);
     file_menu->addAction(m_new_window_action);
     file_menu->addAction(m_new_private_window_action);
     file_menu->addAction(m_reopen_recently_closed_tab_action);
@@ -203,6 +206,7 @@ void Application::add_global_application_actions(QWidget& parent)
     parent.addAction(m_search_tabs_action);
     // Elytra:
     parent.addAction(m_toggle_pin_tab_action);
+    parent.addAction(m_command_bar_action);
     parent.addAction(m_move_focus_action);
     parent.addAction(m_open_file_action);
     parent.addAction(m_open_settings_action);
@@ -445,6 +449,9 @@ void Application::create_application_actions(PageOptions const& options)
     });
 
     m_search_tabs_action = make_action("&Search Tabs…"sv, [this]() {
+        // Elytra: The Command Bar is the one place to search.
+        if (open_elytra_command_bar_for_tabs())
+            return;
         if (auto* window = active_window_if_any())
             window->show_all_tabs();
     });
@@ -485,6 +492,9 @@ void Application::create_application_actions(PageOptions const& options)
     m_stop_action->setShortcutContext(Qt::WidgetShortcut);
 
     m_focus_location_action = make_action("Open &Location…"sv, [this]() {
+        // Elytra: The Command Bar edits the address.
+        if (open_elytra_command_bar_for_location())
+            return;
         if (auto* tab = active_tab())
             tab->focus_location_editor();
     });
@@ -496,6 +506,7 @@ void Application::create_application_actions(PageOptions const& options)
 
     // Elytra:
     m_toggle_pin_tab_action = create_elytra_toggle_pin_tab_action(*m_application_menu_owner);
+    m_command_bar_action = create_elytra_command_bar_action(*m_application_menu_owner);
 
     m_toggle_sidebar_action = make_action("Show Sidebar"sv, [this]() {
         if (auto* window = active_window_if_any())
@@ -611,6 +622,8 @@ void Application::create_application_actions(PageOptions const& options)
     for_each_application_shortcut([](QAction* action, QList<QKeySequence> const& shortcuts) {
         action->setShortcuts(shortcuts);
     });
+    // Elytra: The Command Bar takes Ctrl/Cmd+T from New Tab.
+    update_elytra_command_bar_actions(*m_command_bar_action, *m_new_tab_action);
     create_view_actions();
     create_debug_actions(options);
     create_help_actions();
@@ -898,6 +911,7 @@ void Application::update_vertical_tabs_action() const
 
     // Elytra:
     update_elytra_toggle_pin_tab_action(*m_toggle_pin_tab_action, window);
+    update_elytra_command_bar_actions(*m_command_bar_action, *m_new_tab_action);
 
     auto expanded = window ? window->is_sidebar_expanded() : tab_settings.vertical_tabs_expanded;
     m_toggle_sidebar_action->setText(expanded ? "Hide Sidebar" : "Show Sidebar");

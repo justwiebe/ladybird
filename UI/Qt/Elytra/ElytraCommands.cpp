@@ -1,0 +1,241 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/Array.h>
+#include <LibWebView/SidebarStore.h>
+#include <LibWebView/URL.h>
+#include <UI/Qt/Application.h>
+#include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraCommandBar.h>
+#include <UI/Qt/Elytra/ElytraCommands.h>
+#include <UI/Qt/Elytra/ElytraSidebar.h>
+#include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/StringUtils.h>
+#include <UI/Qt/Tab.h>
+
+#include <QAction>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMenu>
+#include <QPointer>
+#include <QTimer>
+
+namespace Ladybird {
+
+// The menus' text, without its mnemonic markers.
+static QString action_title(QAction const& action)
+{
+    auto text = action.text();
+    QString title;
+    title.reserve(text.size());
+    for (qsizetype index = 0; index < text.size(); ++index) {
+        if (text[index] == '&') {
+            if (index + 1 < text.size() && text[index + 1] == '&')
+                title.append('&');
+            ++index;
+            if (index >= text.size())
+                break;
+        }
+        title.append(text[index]);
+    }
+    return title.trimmed();
+}
+
+static Vector<String> keywords(ReadonlySpan<StringView> words)
+{
+    Vector<String> result;
+    for (auto word : words)
+        result.append(MUST(String::from_utf8(word)));
+    return result;
+}
+
+// Some of the actions are the Elytra layout's commands, under names of their own.
+struct ActionCommand {
+    StringView id;
+    StringView title;
+    Vector<StringView> keywords;
+};
+
+static Optional<ActionCommand> elytra_command_for_action(QString const& title)
+{
+    if (title == "Close Current Tab")
+        return ActionCommand { "close-tab"sv, "Close Tab"sv, { "close"sv, "tab"sv } };
+    if (title == "Show Sidebar" || title == "Hide Sidebar")
+        return ActionCommand { "toggle-sidebar"sv, "Toggle Sidebar"sv, { "show"sv, "hide"sv, "sidebar"sv } };
+    if (title == "Pin Tab" || title == "Unpin Tab")
+        return ActionCommand { "pin-tab"sv, {}, { "pin"sv, "unpin"sv } };
+    return {};
+}
+
+static void add_action_commands(WebView::ElytraCommandRegistry& registry, QList<QAction*> const& actions)
+{
+    for (auto* action : actions) {
+        if (!action || action->isSeparator() || action->menu() || !action->isVisible())
+            continue;
+        auto title = action_title(*action);
+        if (title.isEmpty())
+            continue;
+
+        auto elytra_command = elytra_command_for_action(title);
+        auto id = elytra_command.has_value() ? MUST(String::from_utf8(elytra_command->id)) : MUST(String::formatted("action:{}", ak_string_from_qstring(title)));
+        WebView::ElytraCommand command {
+            .id = move(id),
+            .title = elytra_command.has_value() && !elytra_command->title.is_empty() ? MUST(String::from_utf8(elytra_command->title)) : ak_string_from_qstring(title),
+            .keywords = elytra_command.has_value() ? keywords(elytra_command->keywords) : Vector<String> {},
+            .shortcut = ak_string_from_qstring(action->shortcut().toString(QKeySequence::NativeText)),
+            .enabled = [action = QPointer(action)] { return action && action->isEnabled(); },
+            .run = [action = QPointer(action)] {
+                if (action)
+                    action->trigger(); },
+        };
+        registry.add(move(command));
+    }
+}
+
+void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserWindow& window, ElytraCommandBar& bar)
+{
+    registry.clear();
+    add_action_commands(registry, window.actions());
+    if (auto* inspect_menu = Application::the().inspect_menu())
+        add_action_commands(registry, inspect_menu->actions());
+    // NB: The History menu also lists pages, which the bar finds as pages.
+    if (auto* history_menu = Application::the().history_menu()) {
+        QList<QAction*> history_actions;
+        for (auto* action : history_menu->actions()) {
+            if (auto title = action_title(*action); title == "View History" || title == "Clear Browsing Data…")
+                history_actions.append(action);
+        }
+        add_action_commands(registry, history_actions);
+    }
+
+    QPointer<BrowserWindow> window_pointer { &window };
+    auto current_tab = [window_pointer]() -> Tab* {
+        return window_pointer ? window_pointer->current_tab() : nullptr;
+    };
+    auto sidebar_is_active = [window_pointer] { return window_pointer && window_pointer->elytra_sidebar().is_active(); };
+    auto spaces_are_active = [window_pointer] { return window_pointer && window_pointer->elytra_spaces().is_active(); };
+
+    registry.add({
+        .id = "copy-url"_string,
+        .title = "Copy URL"_string,
+        .keywords = keywords(Array { "copy"sv, "link"sv, "address"sv }),
+        .shortcut = {},
+        .enabled = [current_tab] {
+            auto* tab = current_tab();
+            return tab && !tab->url().serialize().is_empty() && !tab->url_is_hidden(); },
+        .run = [current_tab] {
+            if (auto* tab = current_tab())
+                QGuiApplication::clipboard()->setText(qstring_from_ak_string(MUST(String::from_byte_string(WebView::url_text_to_copy(tab->url()))))); },
+    });
+
+    auto* tab = window.current_tab();
+    auto is_favorite = tab && window.elytra_sidebar().tab_is_favorite(*tab);
+    registry.add({
+        .id = "toggle-favorite"_string,
+        .title = is_favorite ? "Remove from Favorites"_string : "Add to Favorites"_string,
+        .keywords = keywords(Array { "favorite"sv, "favourite"sv, "star"sv }),
+        .shortcut = {},
+        .enabled = [current_tab, sidebar_is_active] { return sidebar_is_active() && current_tab(); },
+        .run = [window_pointer, current_tab, is_favorite] {
+            if (auto* tab = current_tab())
+                window_pointer->elytra_sidebar().set_tab_favorite(*tab, !is_favorite); },
+    });
+
+    registry.add({
+        .id = "clear-today"_string,
+        .title = "Clear Today"_string,
+        .keywords = keywords(Array { "close"sv, "tabs"sv, "today"sv }),
+        .shortcut = {},
+        .enabled = [sidebar_is_active] { return sidebar_is_active(); },
+        .run = [window_pointer] {
+            if (window_pointer)
+                window_pointer->elytra_sidebar().clear_today_tabs(); },
+    });
+
+    registry.add({
+        .id = "new-space"_string,
+        .title = "New Space…"_string,
+        .keywords = keywords(Array { "space"sv, "create"sv, "add"sv }),
+        .shortcut = {},
+        .enabled = [spaces_are_active] { return spaces_are_active(); },
+        .run = [window_pointer] {
+            if (window_pointer)
+                window_pointer->elytra_spaces().create_space_with_dialog(); },
+    });
+
+    if (!window.elytra_spaces().is_active())
+        return;
+
+    auto const& store = Application::sidebar_store();
+    auto current_space = window.elytra_spaces().current_space_id();
+    auto tab_space = tab ? window.elytra_spaces().space_of(*tab) : Optional<WebView::SidebarSpaceId> {};
+    auto has_other_spaces = store.spaces().size() > 1;
+    QPointer<ElytraCommandBar> bar_pointer { &bar };
+
+    // These ask for the space in the bar, by putting their title there, which lists the commands for each space.
+    auto ask_for_space = [bar_pointer](StringView title) {
+        return [bar_pointer, text = qstring_from_ak_string(MUST(String::formatted("{} {}: ", WebView::ELYTRA_COMMAND_PREFIX, title)))] {
+            // NB: The bar has just closed to run this, and opens again once it has.
+            QTimer::singleShot(0, bar_pointer, [bar_pointer, text] {
+                if (bar_pointer)
+                    bar_pointer->open(ElytraCommandBar::Purpose::NewTab, text);
+            });
+        };
+    };
+
+    registry.add({
+        .id = "switch-to-space"_string,
+        .title = "Switch to Space…"_string,
+        .keywords = keywords(Array { "space"sv, "go"sv }),
+        .shortcut = {},
+        .enabled = [has_other_spaces] { return has_other_spaces; },
+        .run = ask_for_space("Switch to Space"sv),
+    });
+    registry.add({
+        .id = "move-tab-to-space"_string,
+        .title = "Move Tab to Space…"_string,
+        .keywords = keywords(Array { "space"sv, "move"sv }),
+        .shortcut = {},
+        .enabled = [has_other_spaces, tab_space] { return has_other_spaces && tab_space.has_value(); },
+        .run = ask_for_space("Move Tab to Space"sv),
+    });
+
+    for (auto const& space : store.spaces()) {
+        auto space_id = space.id;
+        if (space_id != current_space) {
+            WebView::ElytraCommand command {
+                .id = MUST(String::formatted("switch-to-space:{}", space_id)),
+                .title = MUST(String::formatted("Switch to Space: {}", space.name)),
+                .keywords = {},
+                .shortcut = {},
+                .enabled = {},
+                .run = [window_pointer, space_id] {
+                    if (window_pointer)
+                        window_pointer->elytra_spaces().switch_to_space(space_id);
+                },
+            };
+            command.is_listed_without_query = false;
+            registry.add(move(command));
+        }
+        if (tab_space.has_value() && space_id != *tab_space) {
+            WebView::ElytraCommand command {
+                .id = MUST(String::formatted("move-tab-to-space:{}", space_id)),
+                .title = MUST(String::formatted("Move Tab to Space: {}", space.name)),
+                .keywords = {},
+                .shortcut = {},
+                .enabled = {},
+                .run = [window_pointer, current_tab, space_id] {
+                    if (auto* tab = current_tab())
+                        window_pointer->elytra_spaces().move_tab_to_space(*tab, space_id);
+                },
+            };
+            command.is_listed_without_query = false;
+            registry.add(move(command));
+        }
+    }
+}
+
+}
