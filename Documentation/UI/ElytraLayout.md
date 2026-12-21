@@ -1,6 +1,6 @@
 # Elytra layout
 
-The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Sidebar that hides", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on, and follows Quiet's rules unless it says otherwise.
+The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Elytra", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on, and follows Quiet's rules unless it says otherwise.
 
 ## Sidebar chrome
 

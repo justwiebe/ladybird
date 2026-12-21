@@ -787,7 +787,7 @@ void BrowserWindow::initialize_window_context_menu()
     add_tab_layout("Along the &Top", TabLayoutChoice::AlongTheTop);
     add_tab_layout("Down the &Left Side", TabLayoutChoice::DownTheLeftSide);
     add_tab_layout("Down the &Right Side", TabLayoutChoice::DownTheRightSide);
-    add_tab_layout("In a Sidebar That &Hides", TabLayoutChoice::Elytra);
+    add_tab_layout("&Elytra", TabLayoutChoice::Elytra);
 }
 
 void BrowserWindow::show_window_context_menu(QPoint global_position)

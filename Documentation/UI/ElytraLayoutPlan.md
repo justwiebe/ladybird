@@ -145,4 +145,4 @@ To be extracted in a follow-up cleanup phase:
 
 - Phase 1 and 2 code inside `UI/Qt/TabBar.cpp` (about +986 lines) and `UI/Qt/BrowserWindow.cpp` (about +648 lines), to move into `UI/Qt/Elytra/` behind hooks.
 - Phase 2's Sessions schema bump to version 15 (`SessionTabs.sidebar_item_id`), to move into an Elytra-owned table keyed by session tab id, like `SidebarTabSpaces`.
-- Phase 1 and 2 edits to QuietDesign.md's paragraphs (the Sidebar that hides rows), to move into ElytraLayout.md.
+- Phase 1 and 2 edits to QuietDesign.md's paragraphs (the Elytra rows), to move into ElytraLayout.md.
