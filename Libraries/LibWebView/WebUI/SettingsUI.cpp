@@ -24,6 +24,8 @@
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/SearchEngine.h>
 #include <LibWebView/WebContentClient.h>
+// Elytra:
+#include <LibWebView/WebUI/ElytraSpacesSettings.h>
 #include <LibWebView/WebUI/SettingsUI.h>
 
 namespace WebView {
@@ -127,6 +129,10 @@ void SettingsUI::register_interfaces()
     register_interface("makeDefaultBrowser"sv, [this](auto const& data) {
         make_default_browser(data);
     });
+    // Elytra: The Spaces section.
+    ElytraSpacesSettings::register_interfaces(
+        [this](StringView name, ElytraSpacesSettings::Interface interface) { register_interface(name, move(interface)); },
+        [this](StringView name, JsonValue data) { async_send_message(MUST(String::from_utf8(name)), move(data)); });
 
     if (host() == "welcome"sv) {
         register_interface("completeFirstRun"sv, [this](auto const& data) {

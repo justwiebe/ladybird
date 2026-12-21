@@ -153,6 +153,8 @@ set(SOURCES
     WebWorkerClient.cpp
     WorkerAgentManager.cpp
 )
+# Elytra:
+list(APPEND SOURCES WebUI/ElytraSpacesSettings.cpp)
 
 if (APPLE)
     list(APPEND SOURCES
