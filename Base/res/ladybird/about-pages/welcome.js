@@ -90,6 +90,7 @@ function renderSearchEngines() {
 }
 
 function tabLayout() {
+    // Elytra: The Elytra layout takes the place of everything in the sidebar.
     if (settings.tabs.sidebarLayout === "elytra") return "elytra";
     if (!settings.tabs.verticalTabsEnabled) return "horizontal";
     return settings.tabs.everythingInSidebar ? "elytra" : "vertical";
@@ -153,7 +154,7 @@ for (const input of tabLayoutInputs) {
         // NB: Keep our copy current, as the settings update for this change can arrive after the next one is made.
         settings.tabs = {
             ...settings.tabs,
-            // The Elytra layout implies everything in the sidebar, on the left, expanding on hover.
+            // Elytra: The Elytra layout implies everything in the sidebar, on the left, expanding on hover.
             sidebarLayout: input.value === "elytra" ? "elytra" : "classic",
             verticalTabsEnabled: input.value !== "horizontal",
             everythingInSidebar: input.value === "elytra",

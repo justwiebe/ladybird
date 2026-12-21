@@ -84,6 +84,7 @@ class ServiceWorkerStore;
 class FetchController;
 class PermissionManager;
 class Settings;
+// Elytra:
 class SidebarStore;
 class CertificateUI;
 class SettingsUI;

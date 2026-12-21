@@ -548,7 +548,7 @@ input[type="checkbox"][switch]:checked::before {
     flex-direction: column;
 }
 
-/* In the Elytra layout, the page is a card with rounded corners, inset in the sidebar's color. */
+/* Elytra: In the Elytra layout, the page is a card with rounded corners, inset in the sidebar's color. */
 .elytra-preview {
     background: var(--separator);
 }

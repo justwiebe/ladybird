@@ -13,7 +13,7 @@ let TAB_SETTINGS = {};
 
 const updateVerticalTabsDependentSettings = () => {
     const verticalTabsEnabled = !!TAB_SETTINGS.verticalTabsEnabled && !tabLayoutGroup.classList.contains("hidden");
-    // The Elytra layout always expands its collapsed sidebar on hover.
+    // Elytra: The Elytra layout always expands its collapsed sidebar on hover.
     const isElytraLayout = TAB_SETTINGS.sidebarLayout === "elytra";
     horizontalTabMinWidthPreset.parentElement.classList.toggle("hidden", verticalTabsEnabled);
     verticalTabsExpandOnHover.parentElement.classList.toggle("hidden", !verticalTabsEnabled || isElytraLayout);
@@ -36,6 +36,7 @@ const loadFeatures = features => {
 };
 
 const tabLayout = () => {
+    // Elytra: The Elytra layout takes the place of everything in the sidebar.
     if (TAB_SETTINGS.sidebarLayout === "elytra") return "elytra";
     if (!TAB_SETTINGS.verticalTabsEnabled) return "horizontal";
     return TAB_SETTINGS.everythingInSidebar ? "elytra" : "vertical";
@@ -71,7 +72,7 @@ function saveTabSettings() {
 for (const input of tabLayoutInputs) {
     input.addEventListener("change", () => {
         if (!input.checked) return;
-        // The Elytra layout implies everything in the sidebar, on the left, expanding on hover.
+        // Elytra: The Elytra layout implies everything in the sidebar, on the left, expanding on hover.
         TAB_SETTINGS.sidebarLayout = input.value === "elytra" ? "elytra" : "classic";
         TAB_SETTINGS.verticalTabsEnabled = input.value !== "horizontal";
         TAB_SETTINGS.everythingInSidebar = input.value === "elytra";
