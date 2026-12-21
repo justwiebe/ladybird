@@ -21,7 +21,8 @@ A **space** is a named set of pinned tabs, folders and Today tabs. Each window s
 - Every store has at least one space. The first is **Personal**: space 1, no icon (so it shows "P"), and Neutral. The pinned items from before there were spaces already belong to it.
 - Per-space profiles are deferred. The table has no profile column yet, since an unused column would only have to be migrated again once the design exists.
 - Each window has a current space, and each tab belongs to a space. The store keeps both in tables of its own (`SidebarWindowSpaces`, `SidebarTabSpaces`), keyed by the session store's window and tab ids, so launch restore brings windows back on their spaces and tabs back into theirs. A pinned tab belongs to its item's space. A Favorite belongs to none.
-- Schema: the store's own `Sidebar` row in `SchemaVersions` (version 2 adds spaces) is the Elytra-owned schema version. The Sessions schema is never bumped for Elytra data.
+- Schema: the store's own `Sidebar` row in `SchemaVersions` is the Elytra-owned schema version. Version 2 adds spaces, and version 3 the `SidebarTabItems` table, which names the item each session tab shows. The Sessions schema is never bumped for Elytra data.
+- Before version 3, the item a tab showed was a column of the session's tabs, `SessionTabs.sidebar_item_id`, which had taken the Sessions schema to version 15. Migrating the store to version 3 moves those items into `SidebarTabItems`, drops the column, and puts the Sessions schema back at upstream's version 14, so that upstream's own version 15 applies when it comes. A Sessions schema at version 15 with that column can only be the fork's, as upstream never adds it. The store's schema migrates before the session store's for this reason (`migrate_elytra_sidebar_schema()` in `UI/Qt/Application.cpp`).
 
 ### Switching
 
@@ -65,9 +66,37 @@ A window tints its chrome with the color of the space it shows. This bends Quiet
 
 ## Code layout
 
-- `Libraries/LibWebView/SidebarStore.{h,cpp}`: the Favorites, pinned items, spaces, and which space each session window and tab shows.
+- `Libraries/LibWebView/SidebarStore.{h,cpp}`: the Favorites, pinned items, spaces, and which space and item each session window and tab shows.
+- `Libraries/LibWebView/ElytraSettings.{h,cpp}`: the `SidebarLayout` setting, its JSON key, and the sidebar settings that the Elytra layout implies.
 - `Libraries/LibWebView/WebUI/ElytraSpacesSettings.{h,cpp}`: the settings page's Spaces interfaces.
+- `Libraries/LibWebView/Elytra.cmake` lists those sources, apart from upstream's list.
 - `Base/res/ladybird/about-pages/settings/spaces.js`: the Spaces card, which builds itself into the Appearance panel.
-- `UI/Qt/TabBar.cpp` places the toggle in the top row and leaves the all-tabs and bookmarks buttons out of the footer, in `// Elytra:` hooks in `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `rebuild_layout_for_vertical_tabs()` and `minimum_vertical_tabs_expanded_width()`. `WindowToolbar::set_feedback_button_allowed()` keeps the feedback button out.
-- `UI/Qt/Elytra/`: `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint). `Sources.cmake` lists them.
-- Upstream files only get thin hooks, each marked `// Elytra:` (`<!-- Elytra: -->` in HTML, `# Elytra:` in CMake). See the [plan's Upstream compatibility section](ElytraLayoutPlan.md#6-upstream-compatibility).
+- `UI/Qt/Elytra/`, listed in `Sources.cmake`:
+  - `ElytraSidebar`, owned by `BrowserWindow`: keeps the window's tabs in step with the sidebar store. Pinning, unpinning and unloading items, Favorites, folders and their menus, Clear, the back arrow to the pinned URL, the tab menu's entries, launch restore of the tabs' items, the Pin Tab action (Ctrl/Cmd+D) and the bookmark shortcut's hand-over. It also opens the sidebar store beside the session.
+  - `ElytraSidebarSections`, owned by `TabBar`: lays out and paints the sidebar's Favorites grid, pinned rows, folder rows, divider and Today tabs, and takes their presses, hovers, drops and tooltips. `SidebarDropTarget` is where a dragged tab lands.
+  - `ElytraSidebarChrome`, owned by `TabWidget`: the page card, the hidden sidebar and its slide-out from the window's edge (with its shadow and the traffic lights), the toggle at the start of the top row, and the footer that holds only the space switcher.
+  - `ElytraTabBarMetrics.h`: the tab bar's metrics that the two above draw with, which `TabBar.cpp` fills in (`elytra_tab_bar_metrics()`), so they follow upstream's changes to them.
+  - `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint).
+- Tests: `Tests/LibWebView/TestSidebarStore.cpp`, `Tests/LibWebView/TestElytraTabSettings.cpp`, `Tests/UI/Qt/TestElytraSessionSchema.cpp` (in `TestUIQt`) and `Tests/UI/Qt/TestElytraUI.cpp` (its own browser test, like `TestBrowserUI`), listed in each directory's `ElytraTests.cmake`.
+- Upstream files only get thin hooks, each marked `// Elytra:` (`<!-- Elytra: -->` in HTML, `/* Elytra: */` in CSS, `# Elytra:` in CMake). See the [plan's Upstream compatibility section](ElytraLayoutPlan.md#6-upstream-compatibility).
+
+## Hook points
+
+`git grep -n "Elytra:"` lists every hook. By file:
+
+- `UI/Qt/TabBar.h`, `TabBar.cpp`:
+  - `TabBar` owns `ElytraSidebarSections` (a member, its accessor and a friend declaration) and calls into it where the sections take the place of its own vertical layout: the cache's invalidation (`tabInserted()`, `tabRemoved()`, `tabLayoutChange()`, `refresh_tab_layout()`, `did_replace_tab()`), `pinned_region()`, `vertical_tab_rect()`, `tab_index_at()`, `vertical_size_hint()`, `max_scroll_offset()`, `ensure_tab_visible()`, `update_tab_button_geometry()`, `tooltip_at()`, `paintEvent()`, `contextMenuEvent()`, the mouse events, the drop preview and `update_strip_drag()`. `TabBar::dragged_tab()` is the tab being dragged, which a space can take.
+  - `TabWidget` owns `ElytraSidebarChrome` (a member, its accessor and a friend declaration) and calls into it from `set_tab_bar_visible()`, `set_vertical_tabs_expanded()`, `rebuild_layout()`, `eventFilter()`, `can_expand_vertical_tabs_on_hover()`, `cursor_is_over_vertical_tabs()`, `vertical_tabs_layout_width()`, `minimum_vertical_tabs_expanded_width()`, `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `float_sidebar_buttons_while_toggling()`, `rebuild_layout_for_vertical_tabs()`, `paint_vertical_tabs_column()`, `add_page_to_page_column()`, `current_vertical_tabs_width()`, `update_vertical_tabs_resize_handle()`, `update_vertical_tabs_content_separator()`, `vertical_tabs_chrome_rect()`, `update_tab_layout()`, `update_vertical_tabs_overlay_geometry()`, `update_vertical_tabs_content_overlay()` and `update_vertical_tabs_hover_expanded()`.
+  - `elytra_tab_bar_metrics()` at the end of `TabBar.cpp`.
+- `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`.
+- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), and revealing the hidden sidebar for the address field in `focus_location_editor()`.
+- `UI/Qt/Application.h`, `Application.cpp`: the sidebar store (a member, `sidebar_store()` and `sidebar_items_changed()`, which `ElytraSidebar.cpp` defines), opened in `create_session_store()` before the session store migrates, and the Pin Tab action's member.
+- `UI/Qt/ApplicationActions.cpp`: the Pin Tab action in the View menu and the window's actions, its creation and update, and Ctrl/Cmd+W unloading a pinned item.
+- `UI/Qt/Bookmarks.cpp`: Toggle Bookmark giving up Ctrl/Cmd+D in the Elytra layout.
+- `UI/Qt/WindowToolbar.{h,cpp}`: `set_feedback_button_allowed()` and `location_edit_has_focus()`.
+- `UI/Qt/PageHost.h`, `PageHostMac.mm`: the page layer's rounded corners (`set_corner_radius()`).
+- `UI/Qt/MacWindow.{h,mm}`: `set_appkit_window_controls_hidden()`.
+- `UI/Qt/Theme.cpp`: the space tint in `chrome_palette()` and `chrome()`.
+- `Libraries/LibWebView/Settings.{h,cpp}`: the `sidebar_layout` field of `TabSettings` and calls into `ElytraSettings` where the tab settings are reset, parsed, serialized and set. `Forward.h` declares `SidebarStore`. `Application.cpp` starts tests in upstream's default tab layout. `WebUI/SettingsUI.cpp` registers the Spaces interfaces.
+- `Base/res/ladybird/about-pages/`: the Elytra choice in `settings.html`, `welcome.html`, `settings/tabs.js` and `welcome.js`, the `spaces.js` script in `settings.html`, and the choice's preview in `ladybird.css`.
+- CMake: one include each in `UI/Qt/CMakeLists.txt`, `Libraries/LibWebView/CMakeLists.txt`, `Tests/UI/Qt/CMakeLists.txt` and `Tests/LibWebView/CMakeLists.txt`, and `spaces.js` in `UI/cmake/ResourceFiles.cmake`.
