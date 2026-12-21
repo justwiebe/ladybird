@@ -108,11 +108,12 @@ enum class VerticalTabsPosition : u8 {
     Right,
 };
 
-// Arc's layout is a preset of the sidebar's settings: tabs and everything else in a sidebar on the left that peeks open on
-// hover while collapsed, and which collapses out of sight rather than to a rail. The page sits in it as an inset card.
+// The Elytra layout is a preset of the sidebar's settings: tabs and everything else in a sidebar on the left that peeks
+// open on hover while collapsed, and which collapses out of sight rather than to a rail. The page sits in it as an inset
+// card.
 enum class SidebarLayout : u8 {
     Classic,
-    Arc,
+    Elytra,
 };
 
 enum class HorizontalTabMinWidthPreset : u8 {
@@ -130,7 +131,7 @@ struct TabSettings {
     // With vertical tabs, the open sidebar also holds the navigation buttons, the address field and the toolbar's other
     // buttons, and there is no toolbar row. The sidebar is then always on the left.
     bool everything_in_sidebar { false };
-    // The Arc layout implies vertical tabs on the left, everything in the sidebar and expanding on hover, which the
+    // The Elytra layout implies vertical tabs on the left, everything in the sidebar and expanding on hover, which the
     // settings take on whenever it is set (see Settings::set_tab_settings()).
     SidebarLayout sidebar_layout { SidebarLayout::Classic };
     Optional<u16> vertical_tabs_expanded_width;

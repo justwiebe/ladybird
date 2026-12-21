@@ -28,23 +28,23 @@ TEST_CASE(sidebar_layout_defaults_to_classic)
     EXPECT(!settings.tab_settings().vertical_tabs_enabled);
 }
 
-TEST_CASE(arc_sidebar_layout_implies_its_sidebar_settings_when_parsed)
+TEST_CASE(elytra_sidebar_layout_implies_its_sidebar_settings_when_parsed)
 {
     auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(
-        R"({"tabs":{"sidebarLayout":"arc","verticalTabsEnabled":false,"everythingInSidebar":false,"verticalTabsExpandOnHover":false,"verticalTabsPosition":"right"}})"sv)));
+        R"({"tabs":{"sidebarLayout":"elytra","verticalTabsEnabled":false,"everythingInSidebar":false,"verticalTabsExpandOnHover":false,"verticalTabsPosition":"right"}})"sv)));
     auto const& tabs = settings.tab_settings();
-    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Arc);
+    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Elytra);
     EXPECT(tabs.vertical_tabs_enabled);
     EXPECT(tabs.everything_in_sidebar);
     EXPECT(tabs.vertical_tabs_expand_on_hover);
     EXPECT_EQ(tabs.vertical_tabs_position, WebView::VerticalTabsPosition::Left);
 }
 
-TEST_CASE(arc_sidebar_layout_is_persisted_and_opens_the_sidebar)
+TEST_CASE(elytra_sidebar_layout_is_persisted_and_opens_the_sidebar)
 {
     auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(R"({"tabs":{"verticalTabsExpanded":false}})"sv)));
     auto tabs = settings.tab_settings();
-    tabs.sidebar_layout = WebView::SidebarLayout::Arc;
+    tabs.sidebar_layout = WebView::SidebarLayout::Elytra;
     settings.set_tab_settings(tabs);
 
     EXPECT(settings.tab_settings().vertical_tabs_enabled);
@@ -53,8 +53,24 @@ TEST_CASE(arc_sidebar_layout_is_persisted_and_opens_the_sidebar)
 
     auto saved = settings.serialize_json();
     auto const& saved_tabs = saved.as_object().get_object("tabs"sv).value();
-    EXPECT_EQ(saved_tabs.get_string("sidebarLayout"sv).value_or({}), "arc"sv);
+    EXPECT_EQ(saved_tabs.get_string("sidebarLayout"sv).value_or({}), "elytra"sv);
     EXPECT_EQ(saved_tabs.get_bool("verticalTabsExpandOnHover"sv).value_or(false), true);
+}
+
+TEST_CASE(sidebar_layout_saved_as_arc_is_read_as_elytra)
+{
+    auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(
+        R"({"tabs":{"sidebarLayout":"arc","verticalTabsEnabled":false,"everythingInSidebar":false,"verticalTabsExpandOnHover":false,"verticalTabsPosition":"right"}})"sv)));
+    auto const& tabs = settings.tab_settings();
+    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Elytra);
+    EXPECT(tabs.vertical_tabs_enabled);
+    EXPECT(tabs.everything_in_sidebar);
+    EXPECT(tabs.vertical_tabs_expand_on_hover);
+    EXPECT_EQ(tabs.vertical_tabs_position, WebView::VerticalTabsPosition::Left);
+
+    auto saved = settings.serialize_json();
+    auto const& saved_tabs = saved.as_object().get_object("tabs"sv).value();
+    EXPECT_EQ(saved_tabs.get_string("sidebarLayout"sv).value_or({}), "elytra"sv);
 }
 
 TEST_CASE(unknown_sidebar_layout_is_ignored)
@@ -63,11 +79,11 @@ TEST_CASE(unknown_sidebar_layout_is_ignored)
     EXPECT_EQ(settings.tab_settings().sidebar_layout, WebView::SidebarLayout::Classic);
 }
 
-TEST_CASE(everything_in_the_sidebar_becomes_the_arc_sidebar_layout)
+TEST_CASE(everything_in_the_sidebar_becomes_the_elytra_sidebar_layout)
 {
     auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(
         R"({"tabs":{"verticalTabsEnabled":true,"everythingInSidebar":true,"verticalTabsExpandOnHover":false}})"sv)));
     auto const& tabs = settings.tab_settings();
-    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Arc);
+    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Elytra);
     EXPECT(tabs.vertical_tabs_expand_on_hover);
 }

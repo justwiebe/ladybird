@@ -430,8 +430,8 @@ static constexpr StringView sidebar_layout_to_string(SidebarLayout layout)
     switch (layout) {
     case SidebarLayout::Classic:
         return "classic"sv;
-    case SidebarLayout::Arc:
-        return "arc"sv;
+    case SidebarLayout::Elytra:
+        return "elytra"sv;
     }
     VERIFY_NOT_REACHED();
 }
@@ -440,18 +440,19 @@ static constexpr Optional<SidebarLayout> sidebar_layout_from_string(StringView l
 {
     if (layout == "classic"sv)
         return SidebarLayout::Classic;
-    if (layout == "arc"sv)
-        return SidebarLayout::Arc;
+    // NB: Settings saved before the layout was named Elytra call it "arc".
+    if (layout == "elytra"sv || layout == "arc"sv)
+        return SidebarLayout::Elytra;
     return {};
 }
 
-// The Arc layout is made of the sidebar settings it implies, so that everything that reads them follows it. Everything
-// in the sidebar is no longer a layout of its own, so settings saved with it get the Arc layout instead.
+// The Elytra layout is made of the sidebar settings it implies, so that everything that reads them follows it.
+// Everything in the sidebar is no longer a layout of its own, so settings saved with it get the Elytra layout instead.
 static void apply_sidebar_layout(TabSettings& tab_settings)
 {
     if (tab_settings.vertical_tabs_enabled && tab_settings.everything_in_sidebar)
-        tab_settings.sidebar_layout = SidebarLayout::Arc;
-    if (tab_settings.sidebar_layout != SidebarLayout::Arc)
+        tab_settings.sidebar_layout = SidebarLayout::Elytra;
+    if (tab_settings.sidebar_layout != SidebarLayout::Elytra)
         return;
     tab_settings.vertical_tabs_enabled = true;
     tab_settings.everything_in_sidebar = true;
