@@ -123,6 +123,8 @@ if (TARGET Qt6::QOffscreenIntegrationPlugin)
                 target_compile_definitions(${target} PRIVATE LADYBIRD_BINARY_PATH="$<TARGET_FILE_DIR:ladybird>")
             endif()
         endforeach()
+        # Elytra:
+        include(ElytraTests.cmake)
 
         add_test(NAME TestBrowserWithoutLocationSource COMMAND TestBrowserPermissions initial_geolocation_permission)
         set_tests_properties(TestBrowserWithoutLocationSource PROPERTIES ENVIRONMENT "LADYBIRD_TEST_NO_LOCATION_SOURCE=1")

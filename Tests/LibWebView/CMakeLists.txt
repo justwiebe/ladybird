@@ -124,7 +124,6 @@ set(TEST_SOURCES
     TestServiceWorkerStore.cpp
     TestSessionHistory.cpp
     TestSessionHistoryTraversalQueue.cpp
-    TestSidebarStore.cpp
     TestSiteCompatibilityDataLoading.cpp
     TestSleepInhibitionReason.cpp
     TestStartupSettings.cpp
@@ -137,6 +136,8 @@ set(TEST_SOURCES
     TestWebDriverBiDiNetwork.cpp
     TestWebViewURL.cpp
 )
+# Elytra:
+include(ElytraTests.cmake)
 
 if (LADYBIRD_ENABLE_UPDATE_CHECK)
     list(APPEND TEST_SOURCES TestUpdateCheck.cpp)
