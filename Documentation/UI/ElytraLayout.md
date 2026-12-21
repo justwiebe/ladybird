@@ -2,6 +2,15 @@
 
 The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Sidebar that hides", and phases 1 and 2 still name it `SidebarLayout::Arc` in code (see the plan's Known debt). [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on, and follows Quiet's rules unless it says otherwise.
 
+## Sidebar chrome
+
+Arc keeps its sidebar's edges nearly empty, and so does Elytra. The other layouts keep their buttons where they were.
+
+- **Top row**: the sidebar's toggle comes first, right after the traffic lights on macOS (where Arc puts it), and elsewhere at the start of the row, after the window controls when they are on the left. The Ladybird button follows it, then the navigation buttons at the edge toward the page. The toggle hides the sidebar, which then slides out when the pointer reaches the window's edge, with the toggle in it to bring the sidebar back. The "Show sidebar button" setting hides the toggle here too, and the sidebar's minimum width makes room for it while it shows.
+- **Footer**: the space switcher, centered with the same inset at both ends. Downloads, extensions and the update button still join it while they have something to show, as in the other layouts.
+- **Left out**: the bookmarks button, as Favorites take its place, while bookmarks stay in the app menu and keep their shortcut. The all-tabs button, whose list stays on its shortcut and in the View menu (Search Tabs…), until the Command Bar takes its place. The feedback button, as Help ▸ Send Feedback has the same pages and lists the crash reports waiting for review. The Show Feedback Button setting still governs the button in the other layouts.
+- With the footer this narrow, the sidebar's minimum width rarely comes from it: the switcher asks for two cells, so the footer only widens the sidebar while the download, extension and update buttons crowd it.
+
 ## Spaces
 
 A **space** is a named set of pinned tabs, folders and Today tabs. Each window shows one space at a time. The **Favorites** grid is shared: every space shows the same Favorites.
@@ -19,7 +28,7 @@ A **space** is a named set of pinned tabs, folders and Today tabs. Each window s
 - Every tab stays alive when its space isn't shown. The window keeps the other spaces' tabs out of the tab strip (`ElytraSpaces`, `UI/Qt/Elytra/`), so the strip only ever holds the Favorites and the shown space's pinned and Today tabs. ⌘1…9, Ctrl+Tab, Clear and the tab bar's own code all see only the shown space, without knowing about spaces.
 - Switching selects the tab that was selected last in the space, or else its first Today tab, or else a new tab. The tab it leaves gives up its place only after another tab is selected, so switching never loads a tab nobody asked for.
 - A new tab joins the space the window shows. So does a tab dragged in from another window. A new window starts on the space of the window it was opened from.
-- **Switcher**: a row at the foot of the sidebar, centered between the footer's buttons. It holds 26 × 26 cells 2 px apart, with each space's icon in the title font at 14 px DemiBold and a New Space (+) cell at the end. The current space sits on a tile in the selected tab's color (`toolbar`, with `active_tab_edge` under increased contrast), shows its icon at full strength, and has a 3 px dot in the space's color below it, so it is marked by shape as well as color. The other icons show at 60 %, and fill with `hover` while hovered. When the row is too narrow for every space, it shows the ones around the current space. It asks for room for only two cells, so it never widens the sidebar much.
+- **Switcher**: a row at the foot of the sidebar, centered in the footer. It holds 26 × 26 cells 2 px apart, with each space's icon in the title font at 14 px DemiBold and a New Space (+) cell at the end. The current space sits on a tile in the selected tab's color (`toolbar`, with `active_tab_edge` under increased contrast), shows its icon at full strength, and has a 3 px dot in the space's color below it, so it is marked by shape as well as color. The other icons show at 60 %, and fill with `hover` while hovered. When the row is too narrow for every space, it shows the ones around the current space. It asks for room for only two cells, so it never widens the sidebar much.
 - **Shortcuts**: on macOS, Control+1…9, as in Arc, since ⌘1…9 already selects a tab. On Windows and Linux, Ctrl+1…9 (and Alt+1…9 on Linux) selects a tab, so Ctrl+Shift+1…9 selects a space. The switcher's tooltips show the shortcut.
 - **Swipe**: a two-finger swipe across the sidebar, more sideways than along it, goes to the next or previous space after 60 px of travel, once per swipe. Momentum doesn't carry it further. A swipe along the sidebar still scrolls the tabs.
 - **Transition**: the tab list slides sideways over 220 ms (OutCubic), out toward the side the new space comes from. With reduced motion, the switch is instant.
@@ -59,5 +68,6 @@ A window tints its chrome with the color of the space it shows. This bends Quiet
 - `Libraries/LibWebView/SidebarStore.{h,cpp}`: the Favorites, pinned items, spaces, and which space each session window and tab shows.
 - `Libraries/LibWebView/WebUI/ElytraSpacesSettings.{h,cpp}`: the settings page's Spaces interfaces.
 - `Base/res/ladybird/about-pages/settings/spaces.js`: the Spaces card, which builds itself into the Appearance panel.
+- `UI/Qt/TabBar.cpp` places the toggle in the top row and leaves the all-tabs and bookmarks buttons out of the footer, in `// Elytra:` hooks in `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `rebuild_layout_for_vertical_tabs()` and `minimum_vertical_tabs_expanded_width()`. `WindowToolbar::set_feedback_button_allowed()` keeps the feedback button out.
 - `UI/Qt/Elytra/`: `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint). `Sources.cmake` lists them.
 - Upstream files only get thin hooks, each marked `// Elytra:` (`<!-- Elytra: -->` in HTML, `# Elytra:` in CMake). See the plan's Upstream compatibility section.
