@@ -446,6 +446,52 @@ TEST_CASE(elytra_command_bar_opens_on_ctrl_t_and_switches_to_an_open_tab)
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
+// A tab that waits to load has no view or address field yet, and the bar lists it all the same.
+TEST_CASE(elytra_command_bar_lists_tabs_that_wait_to_load)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+
+    auto& window = new_active_window({ parse_url("data:text/html,<title>Unicorn Ranch</title>"sv), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.tab_at(0)->title() == "Unicorn Ranch"; }));
+    window.pin_tab(*window.tab_at(0));
+
+    // Another window shows the pinned item in a tab that waits to load.
+    auto& other_window = new_active_window({ URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return other_window.tab_count() == 2; }));
+    auto* waiting = other_window.tab_at(0);
+    VERIFY(!waiting->is_loaded());
+
+    auto* action = action_with_shortcut(other_window, QKeySequence(Qt::CTRL | Qt::Key_T));
+    VERIFY(action);
+    action->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(other_window);
+    VERIFY(bar);
+    EXPECT(bar->isVisible());
+
+    type_text(bar->field(), "unicorn");
+    VERIFY(!bar->results().is_empty());
+    press_key(bar->field(), Qt::Key_Return);
+    EXPECT_EQ(other_window.current_tab(), waiting);
+    EXPECT(waiting->is_loaded());
+    VERIFY(QTest::qWaitFor([&] { return !waiting->view().is_loading() && waiting->view().title() == "Unicorn Ranch"_utf16; }));
+    EXPECT_EQ(other_window.tab_count(), 2);
+
+    window.unpin_tab(*window.tab_at(0));
+    EXPECT(store.is_empty());
+
+    // Closing one window activates the other a little later, which must not reach into the next test.
+    QPointer<BrowserWindow> first_window = &window;
+    QPointer<BrowserWindow> second_window = &other_window;
+    other_window.close();
+    VERIFY(QTest::qWaitFor([&] { return !second_window; }));
+    window.close();
+    VERIFY(QTest::qWaitFor([&] { return !first_window; }));
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
 TEST_CASE(elytra_command_bar_edits_the_address)
 {
     set_sidebar_layout(WebView::SidebarLayout::Elytra);

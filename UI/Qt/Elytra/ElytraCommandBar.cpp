@@ -457,10 +457,12 @@ Vector<WebView::ElytraCommandBarTab> ElytraCommandBar::tab_candidates()
                     space_name = space->name;
             }
         }
+        // NB: Only a loaded tab has an address field, which is what knows whether the tab's URL is hidden.
+        auto url_is_hidden = tab->is_loaded() && tab->url_is_hidden();
         candidates.append({
             .id = id,
             .title = ak_string_from_qstring(tab->title()),
-            .url = tab->url_is_hidden() ? String {} : tab->url().serialize(),
+            .url = url_is_hidden ? String {} : tab->url().serialize(),
             .space_name = AK::move(space_name),
             .is_loaded = tab->is_loaded(),
             .is_favorite = m_window.elytra_sidebar().tab_is_favorite(*tab),
