@@ -21,11 +21,21 @@ TEST_CASE(extension_side_panel_width_survives_a_tab_settings_change)
     EXPECT_EQ(saved_tabs.get_integer<u16>("verticalTabsExpandedWidth"sv).value_or(0), 236);
 }
 
-TEST_CASE(sidebar_layout_defaults_to_classic)
+TEST_CASE(saved_tab_settings_without_a_sidebar_layout_stay_classic)
 {
     auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(R"({"tabs":{}})"sv)));
     EXPECT_EQ(settings.tab_settings().sidebar_layout, WebView::SidebarLayout::Classic);
     EXPECT(!settings.tab_settings().vertical_tabs_enabled);
+}
+
+TEST_CASE(new_settings_default_to_the_elytra_sidebar_layout)
+{
+    auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(R"({})"sv)));
+    auto const& tabs = settings.tab_settings();
+    EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Elytra);
+    EXPECT(tabs.vertical_tabs_enabled);
+    EXPECT(tabs.everything_in_sidebar);
+    EXPECT(tabs.vertical_tabs_expand_on_hover);
 }
 
 TEST_CASE(elytra_sidebar_layout_implies_its_sidebar_settings_when_parsed)

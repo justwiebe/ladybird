@@ -887,6 +887,10 @@ void Settings::reset_to_defaults()
 {
     static_cast<SettingsData&>(*this) = SettingsData();
 
+    // Elytra: New profiles start in the Elytra layout. Settings saved with their own tab settings keep their layout.
+    m_tab_settings.sidebar_layout = SidebarLayout::Elytra;
+    apply_sidebar_layout(m_tab_settings);
+
     m_new_tab_page_url = default_new_tab_page_url();
     m_languages = Web::default_preferred_languages();
 
