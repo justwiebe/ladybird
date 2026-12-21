@@ -829,6 +829,8 @@ address field → page. F6 moves between the chrome and the page.
 | Settings | ⌘, | Ctrl+, |
 | Move between chrome and page | F6 | F6 |
 
+With Elytra, ⌘T, ⌘L and Search all tabs open the Command Bar, and New tab is ⌥⌘N (Ctrl+Alt+N); see [ElytraLayout.md](ElytraLayout.md#command-bar).
+
 Don't print shortcuts inside panels or footers. They belong in menus and tooltips.
 
 ---

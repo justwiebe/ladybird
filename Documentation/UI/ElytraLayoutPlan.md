@@ -1,6 +1,6 @@
 # Elytra layout for Ladybird: plan
 
-Status: phases 1 to 3 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
+Status: phases 1 to 4 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
 
 ## 1. What Arc does (the parts we want)
 
@@ -74,19 +74,24 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#space
 - [x] **Per-window space**: kept in `SidebarWindowSpaces`, and each tab's space in `SidebarTabSpaces`, both keyed by the session store's ids rather than added as columns on the Sessions tables. Launch restore brings windows back on their spaces.
 - [x] **Switching**: `ElytraSpaces` keeps the tabs of the spaces that aren't shown alive, but out of the tab strip. The strip, and so `TabBar` and `BrowserWindow`, only ever sees the Favorites and the shown space's tabs, which keeps the changes to those files to a few hooks. Switching selects the space's last selected tab, or its first Today tab, or a new tab. There is a switcher row centered in the sidebar's footer, Control+1…9 on macOS (⌘1…9 stays with tabs) and Ctrl+Shift+1…9 elsewhere (Ctrl+1…9 and Linux's Alt+1…9 stay with tabs), and a two-finger swipe across the tab list with a 220 ms slide, or an instant switch with reduced motion.
 - [x] **Theming**: the chrome's `strip`, `sidebar`, `separator` and `divider` take the space's hue at low saturation, keeping their lightness. The accent, text, selected tab and address field don't change, and the chrome stays neutral with increased contrast. `ElytraTheme` carries the tint in the window's chrome palette, through two hooks in `Theme.cpp`.
-- [x] **Move tab to space**: the tab menu's Move to Space ▸, and dropping a tab on a space's icon in the switcher. A pinned tab moves with its item in every window. The Command Bar command comes with phase 4.
+- [x] **Move tab to space**: the tab menu's Move to Space ▸, and dropping a tab on a space's icon in the switcher. A pinned tab moves with its item in every window. The Command Bar has Move Tab to Space… too (phase 4).
 - [x] **Space management**: the switcher's context menu (New, Edit, Color, Move Left/Right, Delete) and a Spaces card in about:settings (Appearance). Deleting asks first, deletes the space's pinned items and closes its tabs in every window (they can be reopened from History), and its windows go to the neighboring space. The last space stays.
 - Tests: the store tests above, and `TestElytraUI` cases for switching, moving tabs and deleting a space.
 - Deferred: per-space profiles; showing the other spaces' tabs to extensions (they're left out of the Hub's window reports); beforeunload for those tabs when their window closes; live updates of an open settings page (it fetches the list again when it comes back into view); keyboard focus in the switcher row.
 
-### Phase 4: Command Bar
+### Phase 4: Command Bar (done)
 
-- `Cmd+T` opens `UI/Qt/CommandBar.{h,cpp}`, a centered floating panel built on `Popover`. Enter in the bar opens a new tab, or switches to the matching one. Keep `new_tab_action` reachable (for example `Cmd+Option+N`) for people who want a blank tab.
-- **Shared logic** in LibWebView, so you can unit-test it:
-  - `CommandBarProvider` feeds the existing `AutocompleteMuxer` with two new candidate kinds: **open tabs** (rank an open tab above opening a duplicate) and **commands**.
-  - `CommandRegistry`: a named list of commands, each `{ id, title, keywords, enabled(), run() }`. Fill it from the existing `QAction`s in `ApplicationActions.cpp`, plus new ones: Copy URL, Pin/Unpin, Move to Space…, Switch to Space…, New Space, Clear Today, View Archive, Toggle Sidebar, Split with…, and so on.
-- `Cmd+L` opens the Command Bar seeded with the current URL, selected. With the Elytra layout the sidebar address field becomes a display that opens the bar when clicked.
-- Retire or fold in `AllTabsPopover`. The "one way to do a thing" principle says one search surface.
+The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#command-bar). The code is in `UI/Qt/Elytra/ElytraCommandBar`, `UI/Qt/Elytra/ElytraCommands` and `LibWebView/ElytraCommandBar`.
+
+- [x] **The bar**: `Cmd+T` opens `ElytraCommandBar`, a `Popover` centered over the page. Return switches to the tab that matches, or opens a new tab. New Tab, for a blank tab, moves to `Cmd+Option+N` (Ctrl+Alt+N), which no other shortcut of the browser's uses. The other layouts keep `Cmd+T` for New Tab.
+- [x] **Shared logic** in LibWebView (`ElytraCommandBar.{h,cpp}`), with unit tests in `Tests/LibWebView/TestElytraCommandBar.cpp`:
+  - `ElytraCommandRegistry`: commands of `{ id, title, keywords, shortcut, enabled(), run() }`.
+  - `rank_elytra_command_bar_results()` merges the window's tabs, the commands and the location bar's suggestions into one ranked list, where a page that a tab shows becomes that tab. The plan had a `CommandBarProvider` feed `AutocompleteMuxer` with two new kinds of suggestion. That would have changed upstream's autocomplete types and muxer, so the bar takes the suggestions as upstream's `SuggestionProvider` makes them (history, bookmarks, the search engine) and merges them itself.
+- [x] **Commands**: the registry is filled from the application's actions that the window has, as the menus name them, plus the Inspect menu, View History and Clear Browsing Data…, without editing them. The Elytra commands are Copy URL, Pin/Unpin Tab, Add to (or Remove from) Favorites, Move Tab to Space…, Switch to Space…, New Space…, Clear Today, Toggle Sidebar and Close Tab. View Archive and Split with… come with phases 5 and 6.
+- [x] **`Cmd+L`** opens the bar on the current URL, selected, and Return loads in the current tab. A click on the sidebar's address field does the same, and the field stays a display of the domain.
+- [x] **One search surface**: in the Elytra layout, View ▸ Search Tabs… (`Cmd+Shift+A`) opens the bar on the window's tabs alone. `AllTabsPopover` is unchanged, and the other layouts keep it.
+- Tests: the unit tests above, and `TestElytraUI` cases for `Cmd+T` and switching to a tab, `Cmd+L` and the address field, running commands and the tabs-only mode, and the other layouts' `Cmd+T`.
+- Deferred: the sidebar's New Tab row still opens a blank tab; recently closed tabs in the tabs-only mode (Reopen Closed Tab is a command); a list of recent tabs or pages while the field is empty; telling extensions that `Cmd+Option+N` is taken.
 
 ### Phase 5: Auto-archive
 
@@ -121,7 +126,7 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#space
 2. ~~`SidebarStore` and `SidebarView` with Favorites, Pinned and Today, no folders.~~ Done, in `TabBar` rather than a `SidebarView`.
 3. ~~Folders, drag/drop, persisting pinned home URLs.~~ Done.
 4. ~~Spaces (model, switcher, shortcuts, move tab), then theming.~~ Done.
-5. Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).
+5. ~~Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).~~ Done.
 6. Auto-archive and `about:archive`.
 7. Split View spike, then implementation.
 8. Peek, then the mini window.
