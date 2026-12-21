@@ -157,6 +157,9 @@ public:
     bool shows_sidebar_sections() const;
     // The store or the tabs' items changed.
     void sidebar_items_changed();
+    // Elytra: The space whose pinned items the sidebar shows, and the tab being dragged, which a space can take.
+    void set_sidebar_space_id(WebView::SidebarSpaceId);
+    static Tab* dragged_tab();
 
     Function<void(Tab&, SidebarDropTarget)> on_sidebar_tab_dropped;
     Function<void(WebView::SidebarItemId)> on_sidebar_folder_toggled;
@@ -329,6 +332,8 @@ private:
     QPointer<TabWidget> m_tab_widget;
 
     WebView::SidebarStore const* m_sidebar_store { nullptr };
+    // Elytra:
+    WebView::SidebarSpaceId m_sidebar_space_id { WebView::DEFAULT_SIDEBAR_SPACE_ID };
     mutable Optional<SidebarSections> m_sidebar_sections;
     Optional<SidebarDropTarget> m_sidebar_drop_target;
     Optional<WebView::SidebarItemId> m_hovered_sidebar_folder;

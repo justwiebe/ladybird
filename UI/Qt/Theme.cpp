@@ -8,6 +8,8 @@
 #include <AK/Math.h>
 #include <LibWebView/Settings.h>
 #include <UI/Qt/Theme.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraTheme.h>
 
 #include <QAccessibilityHints>
 #include <QGuiApplication>
@@ -394,6 +396,8 @@ QPalette chrome_palette(QWidget const& widget)
     auto palette = widget.palette();
     if (auto const* window = widget.window(); window && window->property(PRIVATE_WINDOW_PROPERTY).toBool())
         palette.setColor(QPalette::LinkVisited, private_chrome.strip);
+    // Elytra: The window's space tints its chrome.
+    Elytra::mark_palette_with_space_tint(palette, widget);
     return palette;
 }
 
@@ -404,6 +408,9 @@ bool is_private(QPalette const& palette)
 
 ChromeColors const& chrome(QPalette const& palette)
 {
+    // Elytra:
+    if (auto const* tinted = Elytra::space_tinted_chrome(palette); tinted && !is_private(palette))
+        return *tinted;
     return is_private(palette) ? private_chrome : chrome();
 }
 

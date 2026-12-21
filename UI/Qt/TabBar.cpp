@@ -3192,6 +3192,21 @@ bool TabBar::shows_sidebar_sections() const
     return m_sidebar_store && m_tab_widget && m_tab_widget->is_arc_layout() && tab_layout() == TabLayout::VerticalExpanded;
 }
 
+// Elytra:
+void TabBar::set_sidebar_space_id(WebView::SidebarSpaceId space_id)
+{
+    if (m_sidebar_space_id == space_id)
+        return;
+    m_sidebar_space_id = space_id;
+    sidebar_items_changed();
+}
+
+// Elytra:
+Tab* TabBar::dragged_tab()
+{
+    return s_active_tab_dragged_tab;
+}
+
 void TabBar::sidebar_items_changed()
 {
     invalidate_sidebar_sections();
@@ -3237,11 +3252,11 @@ TabBar::SidebarSections const& TabBar::sidebar_sections() const
     HashTable<int> tabs_with_rows;
     HashTable<int> tabs_in_collapsed_folders;
     if (m_sidebar_store) {
-        auto visible_rows = m_sidebar_store->rows(WebView::SidebarLocation::pinned(), WebView::SidebarStore::IncludeCollapsed::No);
+        auto visible_rows = m_sidebar_store->rows(WebView::SidebarLocation::pinned({}, m_sidebar_space_id), WebView::SidebarStore::IncludeCollapsed::No);
         HashTable<WebView::SidebarItemId> visible_items;
         for (auto const& row : visible_rows)
             visible_items.set(row.id);
-        for (auto const& row : m_sidebar_store->rows(WebView::SidebarLocation::pinned())) {
+        for (auto const& row : m_sidebar_store->rows(WebView::SidebarLocation::pinned({}, m_sidebar_space_id))) {
             if (visible_items.contains(row.id))
                 continue;
             if (auto index = tab_of_item.get(row.id); index.has_value())
@@ -3384,8 +3399,8 @@ Optional<SidebarDropTarget> TabBar::sidebar_drop_target_at(QPoint position, bool
 
     auto sibling_index = [&](SidebarRow const& row) -> size_t {
         if (!m_sidebar_store || row.item_id == 0)
-            return m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned()).size() : 0;
-        auto siblings = m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.parent_folder_id));
+            return m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned({}, m_sidebar_space_id)).size() : 0;
+        auto siblings = m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.parent_folder_id, m_sidebar_space_id));
         return siblings.find_first_index(row.item_id).value_or(siblings.size());
     };
 
@@ -3404,7 +3419,7 @@ Optional<SidebarDropTarget> TabBar::sidebar_drop_target_at(QPoint position, bool
                         return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = sibling_index(row) + 1 };
                     return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.item_id, .index = 0 };
                 }
-                auto contents = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.item_id)).size() : 0;
+                auto contents = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.item_id, m_sidebar_space_id)).size() : 0;
                 return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.item_id, .index = contents };
             }
             auto index = sibling_index(row) + (offset < VERTICAL_TAB_HEIGHT / 2 ? 0 : 1);
@@ -3413,7 +3428,7 @@ Optional<SidebarDropTarget> TabBar::sidebar_drop_target_at(QPoint position, bool
 
         // Above the middle of the divider, the tab is pinned at the end of the pinned items.
         if (y < sidebar_divider_rect().center().y()) {
-            auto top_level = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned()).size() : 0;
+            auto top_level = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned({}, m_sidebar_space_id)).size() : 0;
             return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = {}, .index = top_level };
         }
     }

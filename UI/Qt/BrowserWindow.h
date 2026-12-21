@@ -49,6 +49,8 @@ class TabBarButton;
 class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
+// Elytra:
+class ElytraSpaces;
 
 // Whether a press of the left button at the position, on the widget itself, moves the widget's window.
 bool left_press_moves_window(QWidget const&, QPoint);
@@ -231,6 +233,8 @@ public:
     void clear_today_tabs();
     // Shows what the store holds: a tab for each item, in the store's order, and no item for a tab whose item is gone.
     void sync_with_sidebar_store();
+    // Elytra: The spaces the window shows.
+    ElytraSpaces& elytra_spaces() const { return *m_elytra_spaces; }
 
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
@@ -418,6 +422,8 @@ private:
     QMenu* reset_sidebar_menu();
     QMenu* m_sidebar_menu { nullptr };
     bool m_is_syncing_with_sidebar_store { false };
+    // Elytra:
+    ElytraSpaces* m_elytra_spaces { nullptr };
 
     void initialize_tab_buttons(Tab*);
     TabBarButton* create_tab_close_button(Tab&);

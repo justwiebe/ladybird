@@ -13,6 +13,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkStore.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/ExtensionInstall.h>
 #include <UI/Qt/ExtensionPopover.h>
 #include <UI/Qt/ExtensionSidePanel.h>
@@ -1292,6 +1293,173 @@ TEST_CASE(arc_layout_folders_hold_pinned_tabs)
     EXPECT(!tab->is_pinned());
     EXPECT(!tab->sidebar_item_id().has_value());
     EXPECT_EQ(window.tab_count(), 2);
+
+    window.close();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_spaces_each_show_their_own_tabs)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+    VERIFY(store.spaces().size() == 1);
+    auto personal = store.first_space_id();
+    auto work = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Harbor));
+    Application::the().sidebar_items_changed();
+
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    auto& spaces = window.elytra_spaces();
+    EXPECT_EQ(spaces.current_space_id(), personal);
+
+    // A pinned tab of the personal space, a Favorite, and the Today tabs.
+    auto* pinned = window.tab_at(0);
+    window.pin_tab(*pinned);
+    EXPECT_EQ(store.item(*pinned->sidebar_item_id())->space_id, personal);
+    auto* favorite = window.tab_at(1);
+    window.pin_tab(*favorite);
+    window.set_tab_favorite(*favorite, true);
+    window.activate_tab(2);
+    auto* today = window.tab_at(2);
+    EXPECT_EQ(spaces.space_of(*today), personal);
+    EXPECT_EQ(window.tab_count(), 3);
+
+    // The work space has no tabs yet, so it shows the Favorite and a new tab, and the personal space's tabs stay alive.
+    spaces.switch_to_space(work, ElytraSpaces::Transition::None);
+    EXPECT_EQ(spaces.current_space_id(), work);
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT_EQ(window.tab_at(0), favorite);
+    EXPECT(window.tab_index(pinned) < 0);
+    EXPECT(window.tab_index(today) < 0);
+    EXPECT(spaces.tab_is_hidden(*pinned));
+    EXPECT(spaces.tab_is_hidden(*today));
+    auto* work_tab = window.current_tab();
+    EXPECT(work_tab != favorite);
+    EXPECT_EQ(spaces.space_of(*work_tab), work);
+    if (auto window_id = window.session_window_id(); window_id.has_value())
+        EXPECT_EQ(store.window_space(*window_id), work);
+
+    // Going back selects the tab that was selected last in the space.
+    spaces.switch_to_space(personal, ElytraSpaces::Transition::None);
+    EXPECT_EQ(window.tab_count(), 3);
+    EXPECT_EQ(window.current_tab(), today);
+    EXPECT(window.tab_index(pinned) >= 0);
+    EXPECT(spaces.tab_is_hidden(*work_tab));
+
+    // A new tab joins the space the window shows.
+    auto& new_tab = window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    EXPECT_EQ(spaces.space_of(new_tab), personal);
+
+    // In the other layouts, every tab is in the strip again.
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    VERIFY(QTest::qWaitFor([&] { return !window.arc_sidebar_is_active(); }));
+    EXPECT(spaces.hidden_tabs().is_empty());
+    EXPECT(window.tab_index(work_tab) >= 0);
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    EXPECT(spaces.tab_is_hidden(*work_tab));
+
+    window.close();
+    for (auto id : store.tabs_in_sidebar_order())
+        store.remove_item(id);
+    MUST(store.remove_space(work));
+    Application::the().sidebar_items_changed();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_tabs_move_to_another_space)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+    auto personal = store.first_space_id();
+    auto work = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Moss));
+    Application::the().sidebar_items_changed();
+
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    auto& other_window = Application::the().new_window({ URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return other_window.arc_sidebar_is_active(); }));
+    auto& spaces = window.elytra_spaces();
+
+    // A Today tab moves alone, and leaves the strip. The current tab gives its place to another first.
+    window.activate_tab(1);
+    auto* today = window.tab_at(1);
+    spaces.move_tab_to_space(*today, work);
+    EXPECT_EQ(spaces.space_of(*today), work);
+    EXPECT(spaces.tab_is_hidden(*today));
+    EXPECT(window.current_tab() != today);
+    EXPECT_EQ(window.tab_count(), 2);
+
+    // A pinned tab moves with its item, in every window.
+    auto* pinned = window.tab_at(0);
+    window.pin_tab(*pinned);
+    auto item_id = *pinned->sidebar_item_id();
+    VERIFY(QTest::qWaitFor([&] { return other_window.pinned_tab_count() == 1; }));
+    spaces.move_tab_to_space(*pinned, work);
+    EXPECT_EQ(store.item(item_id)->space_id, work);
+    EXPECT(spaces.tab_is_hidden(*pinned));
+    VERIFY(QTest::qWaitFor([&] { return other_window.pinned_tab_count() == 0; }));
+
+    // The work space shows both, with the pinned tab among its pinned items.
+    spaces.switch_to_space(work, ElytraSpaces::Transition::None);
+    EXPECT(window.tab_index(today) >= 0);
+    EXPECT_EQ(window.tab_index(pinned), 0);
+    EXPECT_EQ(window.pinned_tab_count(), 1);
+    EXPECT_EQ(window.current_tab(), today);
+    EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned({}, work)), (Vector<WebView::SidebarItemId> { item_id }));
+    EXPECT(store.children_of(WebView::SidebarLocation::pinned({}, personal)).is_empty());
+
+    other_window.close();
+    window.close();
+    for (auto id : store.tabs_in_sidebar_order())
+        store.remove_item(id);
+    MUST(store.remove_space(work));
+    Application::the().sidebar_items_changed();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_deleting_a_space_closes_its_tabs)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+    auto personal = store.first_space_id();
+    auto work = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Cherry));
+    Application::the().sidebar_items_changed();
+
+    auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    auto& spaces = window.elytra_spaces();
+    QPointer<Tab> first = window.tab_at(0);
+    QPointer<Tab> second = window.tab_at(1);
+
+    // The work space gets a pinned tab and a Today tab.
+    spaces.switch_to_space(work, ElytraSpaces::Transition::None);
+    QPointer<Tab> work_today = window.current_tab();
+    QPointer<Tab> work_pinned = &window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    window.pin_tab(*work_pinned);
+    EXPECT_EQ(store.item(*work_pinned->sidebar_item_id())->space_id, work);
+    EXPECT_EQ(store.spaces().size(), 2u);
+
+    // Deleting the space it shows takes the window to the neighboring space, deletes the pinned items, and closes the
+    // space's tabs. The personal space's tabs stay.
+    spaces.delete_space(work, ElytraSpaces::Confirm::No);
+    EXPECT_EQ(store.spaces().size(), 1u);
+    EXPECT_EQ(spaces.current_space_id(), personal);
+    EXPECT(store.is_empty());
+    VERIFY(QTest::qWaitFor([&] { return !work_today && !work_pinned; }));
+    EXPECT(first && second);
+    EXPECT(window.tab_index(first) >= 0 && window.tab_index(second) >= 0);
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT(spaces.hidden_tabs().is_empty());
+    for (int i = 0; i < window.tab_count(); ++i)
+        EXPECT_EQ(spaces.space_of(*window.tab_at(i)), personal);
+
+    // The last space stays.
+    spaces.delete_space(personal, ElytraSpaces::Confirm::No);
+    EXPECT_EQ(store.spaces().size(), 1u);
 
     window.close();
     set_sidebar_layout(WebView::SidebarLayout::Classic);

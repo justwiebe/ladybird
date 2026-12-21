@@ -23,6 +23,8 @@
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeStyle.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
@@ -581,6 +583,8 @@ void Tab::create_tab_context_menu()
     m_context_menu->addAction(close_following_tabs_action);
     m_context_menu->addSeparator();
     m_context_menu->addAction(Application::the().reopen_recently_closed_tab_action());
+    // Elytra:
+    m_window->elytra_spaces().add_to_tab_context_menu(*this, *m_context_menu, m_move_to_folder_menu->menuAction());
 
     QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action]() {
         auto is_horizontal = m_window->tab_widget().tab_bar()->tab_layout() == TabLayout::Horizontal;

@@ -22,6 +22,8 @@
 #include <LibWebView/Application.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/SidebarStore.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BackgroundTabLoader.h>
@@ -561,6 +563,8 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     QObject::connect(m_tabs_container, &TabWidget::tabs_changed, this, [this] {
         report_window_to_hub();
     });
+    // Elytra:
+    m_elytra_spaces = new ElytraSpaces(*this);
 
     if (hub_view_id.has_value()) {
         create_new_tab(Web::HTML::ActivateTab::Yes, hub_view_id);
@@ -1304,7 +1308,8 @@ void BrowserWindow::move_tab_to_window(int index, BrowserWindow& target_window, 
     target_window.adopt_tab(*tab, target_index, activate_tab);
     sync_session_tab_order();
 
-    if (m_tabs_container->count() == 0)
+    // Elytra: The other spaces' tabs keep the window open.
+    if (m_tabs_container->count() == 0 && !m_elytra_spaces->keeps_window_open_without_tabs())
         close();
 }
 
@@ -1504,7 +1509,8 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
         hub->async_closed_tabs_changed();
     tab->deleteLater();
 
-    if (m_tabs_container->count() == 0)
+    // Elytra: The other spaces' tabs keep the window open.
+    if (m_tabs_container->count() == 0 && !m_elytra_spaces->keeps_window_open_without_tabs())
         close();
 
     return true;
@@ -1669,7 +1675,7 @@ void BrowserWindow::pin_tab(Tab& tab, Optional<int> pinned_index)
 
     // In the Arc layout, a pinned tab is one of the sidebar's items.
     if (arc_sidebar_is_active() && !m_is_syncing_with_sidebar_store && !tab.sidebar_item_id().has_value()) {
-        pin_tab_in_sidebar(tab, WebView::SidebarLocation::pinned(), {});
+        pin_tab_in_sidebar(tab, m_elytra_spaces->pinned_location(), {});
         return;
     }
 
@@ -1931,6 +1937,8 @@ void BrowserWindow::sync_with_sidebar_store()
     // NB: A window without tabs is still being built. It syncs once it has them.
     if (!shows_sidebar_items() || m_is_syncing_with_sidebar_store || m_tabs_container->count() == 0)
         return;
+    // Elytra: The strip holds the shown space's tabs.
+    m_elytra_spaces->will_sync_with_sidebar_store();
 
     auto& store = Application::sidebar_store();
     auto is_arc = arc_sidebar_is_active();
@@ -1991,7 +1999,7 @@ void BrowserWindow::sync_with_sidebar_store()
     }
 
     // Every item has a tab, unloaded until it's selected, and the pinned tabs are in the order the sidebar shows them.
-    auto order = store.tabs_in_sidebar_order();
+    auto order = store.tabs_in_sidebar_order(m_elytra_spaces->current_space_id());
     for (auto item_id : order) {
         if (tab_of_item.contains(item_id))
             continue;
@@ -2021,7 +2029,7 @@ void BrowserWindow::set_tab_favorite(Tab& tab, bool favorite)
 {
     if (!arc_sidebar_is_active())
         return;
-    pin_tab_in_sidebar(tab, favorite ? WebView::SidebarLocation::favorites() : WebView::SidebarLocation::pinned(), {});
+    pin_tab_in_sidebar(tab, favorite ? WebView::SidebarLocation::favorites() : m_elytra_spaces->pinned_location(), {});
 }
 
 void BrowserWindow::populate_move_to_folder_menu(Tab& tab, QMenu& menu)
@@ -2040,13 +2048,13 @@ void BrowserWindow::populate_move_to_folder_menu(Tab& tab, QMenu& menu)
         });
     };
 
-    add_choice("&Pinned Tabs", WebView::SidebarLocation::pinned());
-    for (auto const& row : store.rows(WebView::SidebarLocation::pinned())) {
+    add_choice("&Pinned Tabs", m_elytra_spaces->pinned_location());
+    for (auto const& row : store.rows(m_elytra_spaces->pinned_location())) {
         auto const& folder = *store.item(row.id);
         if (!folder.is_folder())
             continue;
         auto indent = QString(static_cast<qsizetype>(row.depth + 1) * 4, QLatin1Char(' '));
-        add_choice(indent + qstring_from_ak_string(folder.title), WebView::SidebarLocation::pinned(folder.id));
+        add_choice(indent + qstring_from_ak_string(folder.title), m_elytra_spaces->pinned_location(folder.id));
     }
     menu.addSeparator();
     auto* new_folder = menu.addAction("&New Folder…");
@@ -2102,7 +2110,7 @@ void BrowserWindow::drop_tab_in_sidebar(Tab& tab, SidebarDropTarget target)
 
     auto location = target.section == SidebarDropTarget::Section::Favorites
         ? WebView::SidebarLocation::favorites()
-        : WebView::SidebarLocation::pinned(target.parent_folder_id);
+        : m_elytra_spaces->pinned_location(target.parent_folder_id);
     auto index = target.index;
     // NB: The store counts the item's place among the others, without it.
     if (auto item = sidebar_item_of(tab); item.has_value() && item->location() == location) {
@@ -2157,13 +2165,13 @@ void BrowserWindow::create_sidebar_folder(Optional<WebView::SidebarItemId> paren
         name = "New Folder";
 
     auto& store = Application::sidebar_store();
-    auto folder_id = store.add_folder(WebView::SidebarLocation::pinned(parent_folder_id), {}, ak_string_from_qstring(name));
+    auto folder_id = store.add_folder(m_elytra_spaces->pinned_location(parent_folder_id), {}, ak_string_from_qstring(name));
     if (folder_id.is_error()) {
         dbgln("Unable to create the folder: {}", folder_id.error());
         return;
     }
     if (target_tab)
-        pin_tab_in_sidebar(*target_tab, WebView::SidebarLocation::pinned(folder_id.value()), {});
+        pin_tab_in_sidebar(*target_tab, m_elytra_spaces->pinned_location(folder_id.value()), {});
     else
         Application::the().sidebar_items_changed();
 }
@@ -2257,6 +2265,8 @@ void BrowserWindow::sync_session_tab_order()
         if (auto session_tab_id = m_tabs_container->tab(i)->session_tab_id(); session_tab_id.has_value())
             tab_order.append(*session_tab_id);
     }
+    // Elytra: The other spaces' tabs stay in the session.
+    m_elytra_spaces->append_hidden_session_tabs(tab_order);
 
     SessionStore::TabOrderChanged changed {
         .window_id = *m_session_window_id,
