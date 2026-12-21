@@ -129,7 +129,7 @@ static constexpr int PINNED_TAB_COLUMNS = 4;
 static constexpr int HORIZONTAL_PINNED_TAB_WIDTH = 44;
 // The line between the sidebar's pinned tiles and its other tabs, with the room around it.
 static constexpr int PINNED_TABS_SEPARATOR_HEIGHT = 16;
-// The Arc layout's sidebar indents the contents of a folder by this much for each level, and its divider is a row of
+// The Elytra layout's sidebar indents the contents of a folder by this much for each level, and its divider is a row of
 // this height, which holds the Clear button.
 static constexpr int SIDEBAR_FOLDER_INDENT = 14;
 static constexpr int SIDEBAR_DIVIDER_HEIGHT = 24;
@@ -140,10 +140,12 @@ static constexpr qreal VERTICAL_TAB_RADIUS = 6;
 static constexpr qreal COLLAPSED_VERTICAL_TAB_RADIUS = 7;
 static constexpr int VERTICAL_TABS_COLLAPSED_WIDTH = browser_chrome_layout_policy().collapsed_sidebar_width;
 static constexpr int VERTICAL_TABS_DEFAULT_EXPANDED_WIDTH = browser_chrome_layout_policy().expanded_sidebar_width;
-// In the Arc layout, the page is a card inset this far into the chrome around it, with corners as round as other cards.
+// In the Elytra layout, the page is a card inset this far into the chrome around it, with corners as round as other
+// cards.
 static constexpr int PAGE_CARD_MARGIN = 8;
 static constexpr qreal PAGE_CARD_RADIUS = 8;
-// The hidden sidebar of the Arc layout slides out when the pointer comes this close to the window's edge on its side.
+// The hidden sidebar of the Elytra layout slides out when the pointer comes this close to the window's edge on its
+// side.
 static constexpr int SIDEBAR_EDGE_TRIGGER_WIDTH = 6;
 static constexpr int VERTICAL_TABS_MIN_EXPANDED_WIDTH = 190;
 static constexpr int VERTICAL_TABS_MAX_EXPANDED_WIDTH = 400;
@@ -2143,7 +2145,7 @@ int TabBar::drop_index_at(QPoint const& position) const
 
 void TabBar::update_drop_preview(QPoint const& position)
 {
-    // The Arc layout's sidebar marks where the tab lands, rather than moving the other tabs aside.
+    // The Elytra layout's sidebar marks where the tab lands, rather than moving the other tabs aside.
     if (shows_sidebar_sections()) {
         auto target = sidebar_drop_target_at(position, !dragged_tab_index().has_value());
         if (target != m_sidebar_drop_target) {
@@ -3018,7 +3020,7 @@ int TabBar::vertical_tabs_left() const
 
 TabBar::PinnedRegion TabBar::pinned_region() const
 {
-    // In the Arc layout's sidebar, only the Favorites are tiles. The other pinned tabs are rows below them.
+    // In the Elytra layout's sidebar, only the Favorites are tiles. The other pinned tabs are rows below them.
     if (shows_sidebar_sections())
         return pinned_region_for(sidebar_sections().favorites_count);
     return pinned_region_for(pinned_tab_count());
@@ -3191,7 +3193,7 @@ void TabBar::set_sidebar_store(WebView::SidebarStore const* store)
 
 bool TabBar::shows_sidebar_sections() const
 {
-    return m_sidebar_store && m_tab_widget && m_tab_widget->is_arc_layout() && tab_layout() == TabLayout::VerticalExpanded;
+    return m_sidebar_store && m_tab_widget && m_tab_widget->is_elytra_layout() && tab_layout() == TabLayout::VerticalExpanded;
 }
 
 // Elytra:
@@ -3986,7 +3988,7 @@ void TabBar::update_tab_button_geometry()
     for (int index = 0; index < count(); ++index) {
         auto tab_rect = shifted_tab_rect(index);
         if (!tab_rect.isValid()) {
-            // A tab in a collapsed folder of the Arc layout's sidebar has no place, so neither do its buttons.
+            // A tab in a collapsed folder of the Elytra layout's sidebar has no place, so neither do its buttons.
             for (auto* button : { static_cast<QWidget*>(tab_close_button(index)), static_cast<QWidget*>(tab_audio_button(index)), static_cast<QWidget*>(microphone_indicator(index)), static_cast<QWidget*>(camera_indicator(index)) }) {
                 if (button && button->isVisible())
                     button->setVisible(false);
@@ -4057,8 +4059,8 @@ bool TabBar::start_window_move()
     return handle->startSystemMove();
 }
 
-// While the Arc layout's sidebar is hidden, the page fills the window, and its native view takes the pointer's events
-// along the window's edge, so the pointer is followed through the events of the whole application.
+// While the Elytra layout's sidebar is hidden, the page fills the window, and its native view takes the pointer's
+// events along the window's edge, so the pointer is followed through the events of the whole application.
 class SidebarEdgeWatcher final : public QObject {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -4094,7 +4096,7 @@ private:
     bool m_watching { false };
 };
 
-// The Arc layout's sidebar casts a shadow onto the page while it is out over it.
+// The Elytra layout's sidebar casts a shadow onto the page while it is out over it.
 // NB: Elsewhere than on macOS, its edge toward the page has only its divider line.
 class SidebarShadow final : public QObject {
 public:
@@ -4714,28 +4716,28 @@ void TabWidget::set_sidebar_layout(WebView::SidebarLayout layout)
     rebuild_layout();
 }
 
-// The Arc layout is a preset of everything in the sidebar, which the settings make sure of. Until they all reach this
-// widget, it is the layout that they make.
-bool TabWidget::is_arc_layout() const
+// The Elytra layout is a preset of everything in the sidebar, which the settings make sure of. Until they all reach
+// this widget, it is the layout that they make.
+bool TabWidget::is_elytra_layout() const
 {
-    return m_sidebar_layout == WebView::SidebarLayout::Arc && m_vertical_tabs_enabled && m_everything_in_sidebar;
+    return m_sidebar_layout == WebView::SidebarLayout::Elytra && m_vertical_tabs_enabled && m_everything_in_sidebar;
 }
 
-// In the Arc layout, the sidebar is never a rail. It is open, docked beside the page, or hidden, and then it slides out
-// over the page from the window's edge. Either way, it holds what the open sidebar does.
+// In the Elytra layout, the sidebar is never a rail. It is open, docked beside the page, or hidden, and then it slides
+// out over the page from the window's edge. Either way, it holds what the open sidebar does.
 bool TabWidget::sidebar_is_hidden() const
 {
-    return is_arc_layout() && m_tab_bar_visible && m_sidebar_hidden;
+    return is_elytra_layout() && m_tab_bar_visible && m_sidebar_hidden;
 }
 
-// The Arc layout keeps the sidebar open, and hides it instead of collapsing it. Another layout takes the sidebar back as
-// it was, collapsed where it was hidden.
-void TabWidget::sync_arc_layout_state()
+// The Elytra layout keeps the sidebar open, and hides it instead of collapsing it. Another layout takes the sidebar
+// back as it was, collapsed where it was hidden.
+void TabWidget::sync_elytra_layout_state()
 {
-    auto is_arc = is_arc_layout();
-    if (is_arc == m_arc_layout_is_active)
+    auto is_elytra = is_elytra_layout();
+    if (is_elytra == m_elytra_layout_is_active)
         return;
-    m_arc_layout_is_active = is_arc;
+    m_elytra_layout_is_active = is_elytra;
 
     if (m_vertical_tabs_toggle_animation)
         m_vertical_tabs_toggle_animation->stop();
@@ -4747,7 +4749,7 @@ void TabWidget::sync_arc_layout_state()
     m_vertical_tabs_hover_expanded = false;
     m_vertical_tabs_hover_expand_progress = 0;
 
-    if (is_arc) {
+    if (is_elytra) {
         m_sidebar_hidden = !m_vertical_tabs_expanded;
         m_vertical_tabs_expanded = true;
     } else {
@@ -4840,12 +4842,12 @@ void TabWidget::update_sidebar_shadow()
     m_sidebar_shadow->follow(casts_shadow ? m_vertical_tab_bar_column : nullptr, Theme::chrome(*this).sidebar);
 }
 
-// In the Arc layout, the page is a card with rounded corners, inset in the sidebar's color. With the sidebar hidden, and
-// without chrome, as in full screen, the page fills the window.
+// In the Elytra layout, the page is a card with rounded corners, inset in the sidebar's color. With the sidebar hidden,
+// and without chrome, as in full screen, the page fills the window.
 void TabWidget::update_page_card()
 {
     // NB: Like the sidebar, the card's margin is hidden with it, and the page fills the window.
-    auto is_card = is_arc_layout() && m_tab_bar_visible && !m_sidebar_hidden;
+    auto is_card = is_elytra_layout() && m_tab_bar_visible && !m_sidebar_hidden;
     auto margin = is_card ? PAGE_CARD_MARGIN : 0;
     if (m_page_row)
         m_page_row->setContentsMargins(margin, margin, margin, margin);
@@ -4869,8 +4871,8 @@ bool TabWidget::toolbar_is_in_sidebar() const
 
 void TabWidget::set_vertical_tabs_expanded(bool expanded)
 {
-    // NB: Collapsing the Arc layout's sidebar hides it.
-    if (is_arc_layout()) {
+    // NB: Collapsing the Elytra layout's sidebar hides it.
+    if (is_elytra_layout()) {
         set_sidebar_hidden(!expanded);
         return;
     }
@@ -5425,7 +5427,7 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
     }
 
     // The page card's margin is in the sidebar's color.
-    if (watched == m_page_column && event->type() == QEvent::Paint && is_arc_layout() && m_tab_bar_visible) {
+    if (watched == m_page_column && event->type() == QEvent::Paint && is_elytra_layout() && m_tab_bar_visible) {
         QPainter painter(m_page_column);
         painter.fillRect(m_page_column->rect(), Theme::chrome(*this).sidebar);
     }
@@ -5575,7 +5577,7 @@ bool TabWidget::vertical_tabs_effectively_expanded() const
 
 bool TabWidget::can_expand_vertical_tabs_on_hover() const
 {
-    if (is_arc_layout())
+    if (is_elytra_layout())
         return sidebar_is_hidden();
     return m_tab_bar_visible && m_vertical_tabs_enabled && m_vertical_tabs_expand_on_hover && !m_vertical_tabs_expanded;
 }
@@ -5740,7 +5742,7 @@ void TabWidget::rebuild_layout()
             QTimer::singleShot(0, focus_widget.data(), restore);
     };
 
-    sync_arc_layout_state();
+    sync_elytra_layout_state();
 
     clear_layout(*m_main_layout);
     clear_layout(*m_tab_bar_row_layout);
@@ -5759,7 +5761,7 @@ void TabWidget::rebuild_layout()
     update_toolbar_window_controls_visibility();
     m_toolbar->set_arrangement(toolbar_is_in_sidebar() ? ToolbarArrangement::Sidebar : ToolbarArrangement::Row, window_controls_are_on_left(), SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
     // Elytra:
-    m_toolbar->set_feedback_button_allowed(!is_arc_layout());
+    m_toolbar->set_feedback_button_allowed(!is_elytra_layout());
 
     // Keep room for the All Tabs button while a picture stands in for it during a sidebar animation.
     auto all_tabs_button_size_policy = m_all_tabs_button->sizePolicy();
@@ -6054,20 +6056,20 @@ void TabWidget::update_all_tabs_entries()
 bool TabWidget::sidebar_toggle_stays_in_corner() const
 {
     // Elytra: The toggle is in the sidebar's top row instead, and the bookmarks button, which follows it, is gone.
-    return m_everything_in_sidebar && m_vertical_tabs_enabled && !is_arc_layout();
+    return m_everything_in_sidebar && m_vertical_tabs_enabled && !is_elytra_layout();
 }
 
 // Elytra: The footer holds only the space switcher, so the all-tabs button is hidden. Its shortcut and menu item still
 // show the list.
 bool TabWidget::shows_all_tabs_button() const
 {
-    return m_show_all_tabs_button && !is_arc_layout();
+    return m_show_all_tabs_button && !is_elytra_layout();
 }
 
 // Elytra:
 bool TabWidget::elytra_toggle_starts_top_row() const
 {
-    return is_arc_layout() && m_show_sidebar_button;
+    return is_elytra_layout() && m_show_sidebar_button;
 }
 
 bool TabWidget::bookmarks_are_in_sidebar() const
@@ -6144,7 +6146,7 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
     auto bookmarks_travel = toggle_moves_toolbar();
     m_bookmarks_menu_button->setAttribute(Qt::WA_TransparentForMouseEvents, bookmarks_travel);
     // Elytra:
-    if ((!toolbar_is_in_sidebar() || bookmarks_travel || is_arc_layout()) && m_bookmarks_menu_button->parentWidget() != m_vertical_tab_bar_column)
+    if ((!toolbar_is_in_sidebar() || bookmarks_travel || is_elytra_layout()) && m_bookmarks_menu_button->parentWidget() != m_vertical_tab_bar_column)
         m_bookmarks_menu_button->setParent(m_vertical_tab_bar_column);
 
     if (m_tab_bar->tab_layout() != TabLayout::Horizontal && vertical_tabs_are_on_right()) {
@@ -6177,13 +6179,13 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
 
     // Elytra: The footer keeps the same inset at both ends, so the space switcher is centered in it. Favorites take the
     //         bookmarks button's place.
-    if (is_arc_layout()) {
+    if (is_elytra_layout()) {
         m_toolbar->set_sidebar_footer_leading_room(SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
         m_bookmarks_menu_button->hide();
     }
 
     // Elytra: The hidden all-tabs button waits beside the Ladybird button.
-    if (!toolbar_is_in_sidebar() || is_arc_layout()) {
+    if (!toolbar_is_in_sidebar() || is_elytra_layout()) {
         if (m_all_tabs_button->parentWidget() != m_ladybird_buttons) {
             m_all_tabs_button->setParent(m_ladybird_buttons);
             m_ladybird_buttons->layout()->addWidget(m_all_tabs_button);
@@ -6392,10 +6394,10 @@ void TabWidget::paint_vertical_tabs_column()
     auto const& chrome = Theme::chrome(*this);
     auto column_rect = m_vertical_tab_bar_column->rect();
     auto page_edge_x = vertical_tabs_are_on_right() ? column_rect.left() : column_rect.right();
-    // NB: In the Arc layout, the page card's margin parts the sidebar from the page. Only the sidebar that slides out
-    //     over the page has an edge of its own there.
+    // NB: In the Elytra layout, the page card's margin parts the sidebar from the page. Only the sidebar that slides
+    //     out over the page has an edge of its own there.
     auto divider = chrome.divider;
-    if (is_arc_layout() && !m_vertical_tabs_hover_expanded)
+    if (is_elytra_layout() && !m_vertical_tabs_hover_expanded)
         divider.setAlpha(0);
 
     // NB: While the sidebar opens or closes, its top row turns between its own color and the toolbar's, which the
@@ -6648,8 +6650,8 @@ void TabWidget::update_vertical_tabs_content_separator()
     // NB: With the toolbar in the sidebar, the page runs up to the window's top, so there is no toolbar above it to
     //     separate it from.
     auto has_page_bookmarks_bar = !m_bookmarks_bar->isHidden();
-    // NB: In the Arc layout, the page card's margin parts the toolbar from the page.
-    auto show_content_separator = m_tab_bar_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !has_page_bookmarks_bar && !toolbar_is_in_sidebar() && !is_arc_layout();
+    // NB: In the Elytra layout, the page card's margin parts the toolbar from the page.
+    auto show_content_separator = m_tab_bar_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !has_page_bookmarks_bar && !toolbar_is_in_sidebar() && !is_elytra_layout();
     m_vertical_tabs_content_separator->setVisible(show_content_separator);
     if (!show_content_separator)
         return;

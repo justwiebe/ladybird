@@ -109,7 +109,7 @@ public:
 
     // The windows and tabs of each kind of window, which this run keeps for the next one unless they are private.
     static SessionStore& session_store(WebView::IsPrivate);
-    // The Arc layout's Favorites and pinned items, which every window that isn't private shows. After changing them,
+    // The Elytra layout's Favorites and pinned items, which every window that isn't private shows. After changing them,
     // call sidebar_items_changed() for the windows to show the change.
     static WebView::SidebarStore& sidebar_store() { return *s_the->m_sidebar_store; }
     void sidebar_items_changed();

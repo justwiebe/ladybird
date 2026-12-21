@@ -90,9 +90,9 @@ function renderSearchEngines() {
 }
 
 function tabLayout() {
-    if (settings.tabs.sidebarLayout === "arc") return "arc";
+    if (settings.tabs.sidebarLayout === "elytra") return "elytra";
     if (!settings.tabs.verticalTabsEnabled) return "horizontal";
-    return settings.tabs.everythingInSidebar ? "arc" : "vertical";
+    return settings.tabs.everythingInSidebar ? "elytra" : "vertical";
 }
 
 function updateTabLayout() {
@@ -153,10 +153,10 @@ for (const input of tabLayoutInputs) {
         // NB: Keep our copy current, as the settings update for this change can arrive after the next one is made.
         settings.tabs = {
             ...settings.tabs,
-            // The Arc layout implies everything in the sidebar, on the left, expanding on hover.
-            sidebarLayout: input.value === "arc" ? "arc" : "classic",
+            // The Elytra layout implies everything in the sidebar, on the left, expanding on hover.
+            sidebarLayout: input.value === "elytra" ? "elytra" : "classic",
             verticalTabsEnabled: input.value !== "horizontal",
-            everythingInSidebar: input.value === "arc",
+            everythingInSidebar: input.value === "elytra",
         };
         ladybird.sendMessage("setTabSettings", settings.tabs);
     });

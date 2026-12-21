@@ -170,7 +170,7 @@ public:
     // BrowserWindow pins and unpins tabs, since it keeps each window's pinned tabs at the start of its strip.
     void set_pinned(bool);
 
-    // In the Arc layout, a pinned tab shows one of the sidebar's Favorites or pinned items, which outlives it.
+    // In the Elytra layout, a pinned tab shows one of the sidebar's Favorites or pinned items, which outlives it.
     Optional<WebView::SidebarItemId> sidebar_item_id() const { return m_sidebar_item_id; }
     // BrowserWindow binds tabs to items, and tells the session store.
     void set_sidebar_item_id(Optional<WebView::SidebarItemId> id) { m_sidebar_item_id = id; }

@@ -728,13 +728,13 @@ enum class TabLayoutChoice : u8 {
     AlongTheTop,
     DownTheLeftSide,
     DownTheRightSide,
-    Arc,
+    Elytra,
 };
 
 static TabLayoutChoice tab_layout_choice(WebView::TabSettings const& tab_settings)
 {
-    if (tab_settings.sidebar_layout == WebView::SidebarLayout::Arc)
-        return TabLayoutChoice::Arc;
+    if (tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra)
+        return TabLayoutChoice::Elytra;
     if (!tab_settings.vertical_tabs_enabled)
         return TabLayoutChoice::AlongTheTop;
     return tab_settings.vertical_tabs_position == WebView::VerticalTabsPosition::Right ? TabLayoutChoice::DownTheRightSide : TabLayoutChoice::DownTheLeftSide;
@@ -772,10 +772,11 @@ void BrowserWindow::initialize_window_context_menu()
         m_tab_layout_actions->addAction(action);
         QObject::connect(action, &QAction::triggered, this, [choice] {
             auto tab_settings = Application::settings().tab_settings();
-            // NB: The Arc layout implies the sidebar settings that go with it (see WebView::Settings::set_tab_settings()).
-            tab_settings.sidebar_layout = choice == TabLayoutChoice::Arc ? WebView::SidebarLayout::Arc : WebView::SidebarLayout::Classic;
+            // NB: The Elytra layout implies the sidebar settings that go with it (see
+            //     WebView::Settings::set_tab_settings()).
+            tab_settings.sidebar_layout = choice == TabLayoutChoice::Elytra ? WebView::SidebarLayout::Elytra : WebView::SidebarLayout::Classic;
             tab_settings.vertical_tabs_enabled = choice != TabLayoutChoice::AlongTheTop;
-            tab_settings.everything_in_sidebar = choice == TabLayoutChoice::Arc;
+            tab_settings.everything_in_sidebar = choice == TabLayoutChoice::Elytra;
             if (choice == TabLayoutChoice::DownTheLeftSide)
                 tab_settings.vertical_tabs_position = WebView::VerticalTabsPosition::Left;
             else if (choice == TabLayoutChoice::DownTheRightSide)
@@ -786,7 +787,7 @@ void BrowserWindow::initialize_window_context_menu()
     add_tab_layout("Along the &Top", TabLayoutChoice::AlongTheTop);
     add_tab_layout("Down the &Left Side", TabLayoutChoice::DownTheLeftSide);
     add_tab_layout("Down the &Right Side", TabLayoutChoice::DownTheRightSide);
-    add_tab_layout("In a Sidebar That &Hides", TabLayoutChoice::Arc);
+    add_tab_layout("In a Sidebar That &Hides", TabLayoutChoice::Elytra);
 }
 
 void BrowserWindow::show_window_context_menu(QPoint global_position)
@@ -816,8 +817,8 @@ void BrowserWindow::update_tabs_display()
         update();
     }
 
-    // NB: The layout comes before whether the sidebar is open, as the Arc layout hides its sidebar rather than collapsing
-    //     it.
+    // NB: The layout comes before whether the sidebar is open, as the Elytra layout hides its sidebar rather than
+    //     collapsing it.
     m_tabs_container->set_vertical_tabs_enabled(settings.vertical_tabs_enabled);
     m_tabs_container->set_vertical_tabs_expand_on_hover(settings.vertical_tabs_expand_on_hover);
     m_tabs_container->set_vertical_tabs_position(position);
@@ -1472,7 +1473,7 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
 {
     cancel_window_close_preflight();
 
-    // In the Arc layout, closing a Favorite or a pinned item unloads it, and its row stays.
+    // In the Elytra layout, closing a Favorite or a pinned item unloads it, and its row stays.
     if (auto* tab = m_tabs_container->tab(index); tab && keep_for_reopening == SessionStore::KeepForReopening::Yes && tab_is_pinned_item(*tab)) {
         unload_pinned_tab(*tab);
         return true;
@@ -1673,8 +1674,8 @@ void BrowserWindow::pin_tab(Tab& tab, Optional<int> pinned_index)
     if (index < 0 || tab.is_pinned())
         return;
 
-    // In the Arc layout, a pinned tab is one of the sidebar's items.
-    if (arc_sidebar_is_active() && !m_is_syncing_with_sidebar_store && !tab.sidebar_item_id().has_value()) {
+    // In the Elytra layout, a pinned tab is one of the sidebar's items.
+    if (elytra_sidebar_is_active() && !m_is_syncing_with_sidebar_store && !tab.sidebar_item_id().has_value()) {
         pin_tab_in_sidebar(tab, m_elytra_spaces->pinned_location(), {});
         return;
     }
@@ -1737,9 +1738,9 @@ bool BrowserWindow::shows_sidebar_items() const
     return m_is_private == WebView::IsPrivate::No && m_is_popup_window == IsPopupWindow::No;
 }
 
-bool BrowserWindow::arc_sidebar_is_active() const
+bool BrowserWindow::elytra_sidebar_is_active() const
 {
-    return shows_sidebar_items() && m_tabs_container->is_arc_layout();
+    return shows_sidebar_items() && m_tabs_container->is_elytra_layout();
 }
 
 Optional<WebView::SidebarItem const&> BrowserWindow::sidebar_item_of(Tab const& tab) const
@@ -1751,12 +1752,12 @@ Optional<WebView::SidebarItem const&> BrowserWindow::sidebar_item_of(Tab const& 
 
 bool BrowserWindow::tab_is_pinned_item(Tab const& tab) const
 {
-    return arc_sidebar_is_active() && sidebar_item_of(tab).has_value();
+    return elytra_sidebar_is_active() && sidebar_item_of(tab).has_value();
 }
 
 bool BrowserWindow::tab_is_favorite(Tab const& tab) const
 {
-    if (!arc_sidebar_is_active())
+    if (!elytra_sidebar_is_active())
         return false;
     auto item = sidebar_item_of(tab);
     return item.has_value() && item->is_favorite();
@@ -1941,9 +1942,9 @@ void BrowserWindow::sync_with_sidebar_store()
     m_elytra_spaces->will_sync_with_sidebar_store();
 
     auto& store = Application::sidebar_store();
-    auto is_arc = arc_sidebar_is_active();
-    m_tabs_container->tab_bar()->set_sidebar_store(is_arc ? &store : nullptr);
-    if (!is_arc) {
+    auto is_elytra = elytra_sidebar_is_active();
+    m_tabs_container->tab_bar()->set_sidebar_store(is_elytra ? &store : nullptr);
+    if (!is_elytra) {
         for (int i = 0; i < m_tabs_container->count(); ++i)
             update_tab_close_button(*m_tabs_container->tab(i));
         return;
@@ -1980,7 +1981,7 @@ void BrowserWindow::sync_with_sidebar_store()
         tab_of_item.set(*item_id, tab);
     }
 
-    // A pinned tab from before the Arc layout becomes a Favorite, as it was a tile at the top of the sidebar. If one
+    // A pinned tab from before the Elytra layout becomes a Favorite, as it was a tile at the top of the sidebar. If one
     // of the items is pinned at its URL and has no tab here yet, the tab shows that one instead.
     for (int i = 0; i < m_tabs_container->count(); ++i) {
         auto* tab = m_tabs_container->tab(i);
@@ -2027,7 +2028,7 @@ void BrowserWindow::sync_with_sidebar_store()
 
 void BrowserWindow::set_tab_favorite(Tab& tab, bool favorite)
 {
-    if (!arc_sidebar_is_active())
+    if (!elytra_sidebar_is_active())
         return;
     pin_tab_in_sidebar(tab, favorite ? WebView::SidebarLocation::favorites() : m_elytra_spaces->pinned_location(), {});
 }
@@ -2092,7 +2093,7 @@ void BrowserWindow::set_pinned_url_to_current_page(Tab& tab)
 // which unpins it.
 void BrowserWindow::drop_tab_in_sidebar(Tab& tab, SidebarDropTarget target)
 {
-    if (!arc_sidebar_is_active() || tab_index(&tab) < 0)
+    if (!elytra_sidebar_is_active() || tab_index(&tab) < 0)
         return;
 
     if (target.section == SidebarDropTarget::Section::Today) {
@@ -2365,7 +2366,8 @@ void BrowserWindow::initialize_tab_buttons(Tab* tab)
     auto index = m_tabs_container->index_of(tab);
     m_tabs_container->set_tab_icon(index, tab->tab_icon());
 
-    // A pinned tab has no close button, but for a pinned item of the Arc layout that has loaded, which closing unloads.
+    // A pinned tab has no close button, but for a pinned item of the Elytra layout that has loaded, which closing
+    // unloads.
     m_tabs_container->tab_bar()->set_tab_close_button(index, tab_has_close_button(*tab) ? create_tab_close_button(*tab) : nullptr);
     m_tabs_container->update_tab_button_visibility();
     update_tab_audio_button(*tab);

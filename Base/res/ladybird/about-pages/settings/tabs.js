@@ -13,10 +13,10 @@ let TAB_SETTINGS = {};
 
 const updateVerticalTabsDependentSettings = () => {
     const verticalTabsEnabled = !!TAB_SETTINGS.verticalTabsEnabled && !tabLayoutGroup.classList.contains("hidden");
-    // The Arc layout always expands its collapsed sidebar on hover.
-    const isArcLayout = TAB_SETTINGS.sidebarLayout === "arc";
+    // The Elytra layout always expands its collapsed sidebar on hover.
+    const isElytraLayout = TAB_SETTINGS.sidebarLayout === "elytra";
     horizontalTabMinWidthPreset.parentElement.classList.toggle("hidden", verticalTabsEnabled);
-    verticalTabsExpandOnHover.parentElement.classList.toggle("hidden", !verticalTabsEnabled || isArcLayout);
+    verticalTabsExpandOnHover.parentElement.classList.toggle("hidden", !verticalTabsEnabled || isElytraLayout);
     showSidebarButtonGroup.classList.toggle("hidden", !verticalTabsEnabled);
     // With everything in the sidebar, the sidebar is always on the left.
     verticalTabsPosition.parentElement.classList.toggle(
@@ -36,9 +36,9 @@ const loadFeatures = features => {
 };
 
 const tabLayout = () => {
-    if (TAB_SETTINGS.sidebarLayout === "arc") return "arc";
+    if (TAB_SETTINGS.sidebarLayout === "elytra") return "elytra";
     if (!TAB_SETTINGS.verticalTabsEnabled) return "horizontal";
-    return TAB_SETTINGS.everythingInSidebar ? "arc" : "vertical";
+    return TAB_SETTINGS.everythingInSidebar ? "elytra" : "vertical";
 };
 
 const loadSettings = settings => {
@@ -71,11 +71,11 @@ function saveTabSettings() {
 for (const input of tabLayoutInputs) {
     input.addEventListener("change", () => {
         if (!input.checked) return;
-        // The Arc layout implies everything in the sidebar, on the left, expanding on hover.
-        TAB_SETTINGS.sidebarLayout = input.value === "arc" ? "arc" : "classic";
+        // The Elytra layout implies everything in the sidebar, on the left, expanding on hover.
+        TAB_SETTINGS.sidebarLayout = input.value === "elytra" ? "elytra" : "classic";
         TAB_SETTINGS.verticalTabsEnabled = input.value !== "horizontal";
-        TAB_SETTINGS.everythingInSidebar = input.value === "arc";
-        if (input.value === "arc") {
+        TAB_SETTINGS.everythingInSidebar = input.value === "elytra";
+        if (input.value === "elytra") {
             TAB_SETTINGS.verticalTabsExpandOnHover = true;
             TAB_SETTINGS.verticalTabsPosition = "left";
             verticalTabsExpandOnHover.checked = true;

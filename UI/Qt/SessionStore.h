@@ -90,7 +90,7 @@ struct RestoredSessionTab {
     SessionTabId tab_id { 0 };
     URL::URL url;
     bool pinned { false };
-    // The Arc layout's Favorite or pinned item that the tab shows.
+    // The Elytra layout's Favorite or pinned item that the tab shows.
     Optional<WebView::SidebarItemId> sidebar_item_id {};
 };
 
@@ -188,8 +188,8 @@ public:
     // with the window's tab order: Launch restore depends on both. And a write that fails leaves the window's metadata
     // dirty, for the next flush to retry.
     ErrorOr<void> tab_pinned_changed(SessionTabId, bool pinned);
-    // A tab that shows one of the Arc layout's Favorites or pinned items names it, so that it shows the item again once
-    // Launch restore brings it back. It's written at once, as a pin is.
+    // A tab that shows one of the Elytra layout's Favorites or pinned items names it, so that it shows the item again
+    // once Launch restore brings it back. It's written at once, as a pin is.
     ErrorOr<void> tab_sidebar_item_changed(SessionTabId, Optional<WebView::SidebarItemId>);
     void active_tab_changed(SessionTabId);
     void application_quitting();

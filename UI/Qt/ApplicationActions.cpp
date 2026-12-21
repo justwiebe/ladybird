@@ -266,8 +266,8 @@ void Application::create_application_actions(PageOptions const& options)
         if (!tab)
             return;
 
-        // The keyboard shortcut never closes a pinned tab: It selects the first unpinned tab instead. Choosing the
-        // menu item still closes the tab. In the Arc layout, closing a pinned item unloads it and keeps its row, so the
+        // The keyboard shortcut never closes a pinned tab: It selects the first unpinned tab instead. Choosing the menu
+        // item still closes the tab. In the Elytra layout, closing a pinned item unloads it and keeps its row, so the
         // shortcut does that.
         auto from_keyboard = QGuiApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::MetaModifier);
         auto unloads_instead = active_window_if_any()->tab_is_pinned_item(*tab);
@@ -400,7 +400,7 @@ void Application::create_application_actions(PageOptions const& options)
     });
     m_move_focus_action->setShortcut(QKeySequence(Qt::Key_F6));
 
-    // In the Arc layout, Ctrl/Cmd+D pins the current tab, or unpins it, as in Arc. Bookmarking keeps the star in the
+    // In the Elytra layout, Ctrl/Cmd+D pins the current tab, or unpins it, as in Arc. Bookmarking keeps the star in the
     // address field and the Bookmarks menu.
     m_toggle_pin_tab_action = make_action("&Pin Tab"sv, [this]() {
         auto* window = active_window_if_any();
@@ -844,9 +844,9 @@ void Application::update_vertical_tabs_action() const
 
     m_toggle_sidebar_action->setVisible(tab_settings.vertical_tabs_enabled);
 
-    auto is_arc_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Arc;
-    m_toggle_pin_tab_action->setVisible(is_arc_layout);
-    m_toggle_pin_tab_action->setShortcut(is_arc_layout ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence());
+    auto is_elytra_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
+    m_toggle_pin_tab_action->setVisible(is_elytra_layout);
+    m_toggle_pin_tab_action->setShortcut(is_elytra_layout ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence());
     auto* tab = window ? window->current_tab() : nullptr;
     m_toggle_pin_tab_action->setText(tab && tab->is_pinned() ? "Un&pin Tab" : "&Pin Tab");
 

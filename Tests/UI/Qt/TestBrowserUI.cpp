@@ -1195,20 +1195,20 @@ TEST_CASE(extension_side_panel_header_uses_the_selected_tabs_sidebar_action)
 static void set_sidebar_layout(WebView::SidebarLayout layout)
 {
     auto tabs = Application::settings().tab_settings();
-    tabs.vertical_tabs_enabled = layout == WebView::SidebarLayout::Arc;
-    tabs.everything_in_sidebar = layout == WebView::SidebarLayout::Arc;
+    tabs.vertical_tabs_enabled = layout == WebView::SidebarLayout::Elytra;
+    tabs.everything_in_sidebar = layout == WebView::SidebarLayout::Elytra;
     tabs.sidebar_layout = layout;
     Application::settings().set_tab_settings(tabs);
 }
 
-TEST_CASE(arc_layout_pinned_items_outlive_their_tabs_and_show_in_every_window)
+TEST_CASE(elytra_layout_pinned_items_outlive_their_tabs_and_show_in_every_window)
 {
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& store = Application::sidebar_store();
     VERIFY(store.is_empty());
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
     window.activate_tab(2);
 
     // Pinning creates an item, which shows as a pinned tab at the start of the strip.
@@ -1269,14 +1269,14 @@ TEST_CASE(arc_layout_pinned_items_outlive_their_tabs_and_show_in_every_window)
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
-TEST_CASE(arc_layout_folders_hold_pinned_tabs)
+TEST_CASE(elytra_layout_folders_hold_pinned_tabs)
 {
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& store = Application::sidebar_store();
     VERIFY(store.is_empty());
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
     auto folder_id = MUST(store.add_folder(WebView::SidebarLocation::pinned(), {}, "Folder"_string));
     Application::the().sidebar_items_changed();
 
@@ -1301,9 +1301,9 @@ TEST_CASE(arc_layout_folders_hold_pinned_tabs)
 // In the Elytra layout, the sidebar's footer holds only the space switcher, and the sidebar's toggle starts its top row.
 TEST_CASE(elytra_sidebar_footer_holds_only_the_space_switcher)
 {
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& window = Application::the().new_window({ URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
 
     auto& footer = window.toolbar().sidebar_footer();
     auto* column = window.findChild<QWidget*>("LadybirdVerticalTabBar");
@@ -1340,7 +1340,7 @@ TEST_CASE(elytra_sidebar_footer_holds_only_the_space_switcher)
 
     // The other layouts show the all-tabs and feedback buttons again.
     set_sidebar_layout(WebView::SidebarLayout::Classic);
-    VERIFY(QTest::qWaitFor([&] { return !window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar_is_active(); }));
     EXPECT_EQ(all_tabs->isHidden(), !Application::settings().appearance().show_all_tabs_button);
     if (feedback)
         EXPECT_EQ(feedback->isHidden(), !Application::settings().config_variable_as_bool(WebView::ConfigVariableID::ShowFeedbackButton));
@@ -1350,7 +1350,7 @@ TEST_CASE(elytra_sidebar_footer_holds_only_the_space_switcher)
 
 TEST_CASE(elytra_spaces_each_show_their_own_tabs)
 {
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& store = Application::sidebar_store();
     VERIFY(store.is_empty());
     VERIFY(store.spaces().size() == 1);
@@ -1359,7 +1359,7 @@ TEST_CASE(elytra_spaces_each_show_their_own_tabs)
     Application::the().sidebar_items_changed();
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
     auto& spaces = window.elytra_spaces();
     EXPECT_EQ(spaces.current_space_id(), personal);
 
@@ -1403,11 +1403,11 @@ TEST_CASE(elytra_spaces_each_show_their_own_tabs)
 
     // In the other layouts, every tab is in the strip again.
     set_sidebar_layout(WebView::SidebarLayout::Classic);
-    VERIFY(QTest::qWaitFor([&] { return !window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar_is_active(); }));
     EXPECT(spaces.hidden_tabs().is_empty());
     EXPECT(window.tab_index(work_tab) >= 0);
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
     EXPECT(spaces.tab_is_hidden(*work_tab));
 
     window.close();
@@ -1420,7 +1420,7 @@ TEST_CASE(elytra_spaces_each_show_their_own_tabs)
 
 TEST_CASE(elytra_tabs_move_to_another_space)
 {
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& store = Application::sidebar_store();
     VERIFY(store.is_empty());
     auto personal = store.first_space_id();
@@ -1428,9 +1428,9 @@ TEST_CASE(elytra_tabs_move_to_another_space)
     Application::the().sidebar_items_changed();
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
     auto& other_window = Application::the().new_window({ URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return other_window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return other_window.elytra_sidebar_is_active(); }));
     auto& spaces = window.elytra_spaces();
 
     // A Today tab moves alone, and leaves the strip. The current tab gives its place to another first.
@@ -1472,7 +1472,7 @@ TEST_CASE(elytra_tabs_move_to_another_space)
 
 TEST_CASE(elytra_deleting_a_space_closes_its_tabs)
 {
-    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& store = Application::sidebar_store();
     VERIFY(store.is_empty());
     auto personal = store.first_space_id();
@@ -1480,7 +1480,7 @@ TEST_CASE(elytra_deleting_a_space_closes_its_tabs)
     Application::the().sidebar_items_changed();
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
     auto& spaces = window.elytra_spaces();
     QPointer<Tab> first = window.tab_at(0);
     QPointer<Tab> second = window.tab_at(1);

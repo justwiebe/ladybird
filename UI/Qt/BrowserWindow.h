@@ -218,9 +218,9 @@ public:
     void unpin_tab(Tab&);
     void activate_first_unpinned_tab();
 
-    // The Arc layout's sidebar shows the Favorites and pinned items that the application's sidebar store holds, in
+    // The Elytra layout's sidebar shows the Favorites and pinned items that the application's sidebar store holds, in
     // every window that isn't private. A pinned tab shows one of them, and closing it unloads it rather than closing it.
-    bool arc_sidebar_is_active() const;
+    bool elytra_sidebar_is_active() const;
     bool tab_is_pinned_item(Tab const&) const;
     bool tab_is_favorite(Tab const&) const;
     bool tab_is_away_from_pinned_url(Tab const&) const;

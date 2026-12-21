@@ -81,8 +81,8 @@ struct HorizontalTabEndRoom {
     qreal right { 0 };
 };
 
-// Where a tab dragged within the Arc layout's sidebar lands: among the Favorites, among the pinned items at their top
-// level or in a folder, or among the Today tabs below the divider. The index is the tab's place there, counting the
+// Where a tab dragged within the Elytra layout's sidebar lands: among the Favorites, among the pinned items at their
+// top level or in a folder, or among the Today tabs below the divider. The index is the tab's place there, counting the
 // dragged tab in its old place if it stays in the same location.
 struct SidebarDropTarget {
     enum class Section : u8 {
@@ -151,8 +151,8 @@ public:
     void update_drop_preview(QPoint const&);
     void hide_drop_preview();
 
-    // In the Arc layout, the sidebar shows the Favorites as a grid of tiles, then the pinned items with their folders,
-    // then a divider with Today's tabs below it. The store gives the folders, and each tab names its item.
+    // In the Elytra layout, the sidebar shows the Favorites as a grid of tiles, then the pinned items with their
+    // folders, then a divider with Today's tabs below it. The store gives the folders, and each tab names its item.
     void set_sidebar_store(WebView::SidebarStore const*);
     bool shows_sidebar_sections() const;
     // The store or the tabs' items changed.
@@ -262,8 +262,8 @@ private:
     PinnedRegion pinned_region() const;
     PinnedRegion pinned_region_for(int pinned_count) const;
 
-    // The Arc layout's sidebar: the Favorites' tiles, which the pinned region holds, then one row for each pinned tab and
-    // folder that shows, the divider, and the Today tabs. The tops are where they are before scrolling.
+    // The Elytra layout's sidebar: the Favorites' tiles, which the pinned region holds, then one row for each pinned
+    // tab and folder that shows, the divider, and the Today tabs. The tops are where they are before scrolling.
     struct SidebarRow {
         enum class Kind : u8 {
             Tab,
@@ -469,12 +469,12 @@ public:
     void update_window_button_icons();
     void set_vertical_tabs_enabled(bool);
     void set_everything_in_sidebar(bool);
-    // In the Arc layout, the page is an inset card, and the collapsed sidebar is hidden rather than a rail. It slides
-    // out over the page when the pointer reaches the window's edge on its side.
+    // In the Elytra layout, the page is an inset card, and the collapsed sidebar is hidden rather than a rail. It
+    // slides out over the page when the pointer reaches the window's edge on its side.
     void set_sidebar_layout(WebView::SidebarLayout);
-    // Brings the Arc layout's hidden sidebar out over the page, as for its address field to take the keyboard.
+    // Brings the Elytra layout's hidden sidebar out over the page, as for its address field to take the keyboard.
     void reveal_hidden_sidebar();
-    bool is_arc_layout() const;
+    bool is_elytra_layout() const;
     QWidget& page_column() const { return *m_page_column; }
     ExtensionSidePanel* extension_side_panel() const { return m_extension_side_panel; }
     void set_extension_side_panel(ExtensionSidePanel*);
@@ -519,7 +519,7 @@ private:
     bool vertical_tabs_effectively_expanded() const;
     friend class SidebarEdgeWatcher;
     bool sidebar_is_hidden() const;
-    void sync_arc_layout_state();
+    void sync_elytra_layout_state();
     void set_sidebar_hidden(bool);
     QRect sidebar_edge_trigger_rect() const;
     void update_sidebar_edge_watcher();
@@ -643,7 +643,7 @@ private:
     QWidget* m_collapsed_sidebar_top_edge { nullptr };
     QWidget* m_vertical_tabs_resize_handle { nullptr };
     QWidget* m_vertical_tabs_content { nullptr };
-    // While the Arc layout's sidebar is hidden, the pointer at the window's edge slides it out over the page.
+    // While the Elytra layout's sidebar is hidden, the pointer at the window's edge slides it out over the page.
     SidebarEdgeWatcher* m_sidebar_edge_watcher { nullptr };
     SidebarShadow* m_sidebar_shadow { nullptr };
     QTimer* m_vertical_tabs_hover_expand_timer { nullptr };
@@ -661,9 +661,9 @@ private:
     bool m_vertical_tabs_enabled { false };
     bool m_everything_in_sidebar { false };
     WebView::SidebarLayout m_sidebar_layout { WebView::SidebarLayout::Classic };
-    // The Arc layout's sidebar is open, and docked beside the page unless it is hidden. Then, it slides out over the page
-    // as the hover expansion of the other layouts' rail.
-    bool m_arc_layout_is_active { false };
+    // The Elytra layout's sidebar is open, and docked beside the page unless it is hidden. Then, it slides out over the
+    // page as the hover expansion of the other layouts' rail.
+    bool m_elytra_layout_is_active { false };
     bool m_sidebar_hidden { false };
     bool m_native_window_controls_hidden { false };
     bool m_vertical_tabs_expanded { true };

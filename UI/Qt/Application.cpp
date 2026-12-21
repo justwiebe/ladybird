@@ -1436,7 +1436,7 @@ void Application::create_session_store(ByteString const& data_directory, bool pe
         if (TRY(SessionStore::migrate_schema(session_database)) != Database::MigrationOutcome::Success)
             return Error::from_string_literal("Sessions database was created by a newer Ladybird version");
 
-        // The Arc layout's Favorites and pinned items live beside the session, whose tabs show them.
+        // The Elytra layout's Favorites and pinned items live beside the session, whose tabs show them.
         auto sidebar_store = [&]() -> ErrorOr<NonnullOwnPtr<WebView::SidebarStore>> {
             if (TRY(WebView::SidebarStore::migrate_schema(session_database)) != Database::MigrationOutcome::Success)
                 return Error::from_string_literal("Sidebar items were saved by a newer Ladybird version");

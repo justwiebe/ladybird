@@ -205,7 +205,7 @@ WebView::SidebarStore& ElytraSpaces::store() const
 
 bool ElytraSpaces::is_active() const
 {
-    return m_window.arc_sidebar_is_active();
+    return m_window.elytra_sidebar_is_active();
 }
 
 WebView::SidebarSpaceId ElytraSpaces::current_space_id() const

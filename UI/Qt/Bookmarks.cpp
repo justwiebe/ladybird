@@ -64,12 +64,12 @@ void Bookmarks::tab_settings_changed()
     update_toggle_bookmark_shortcut();
 }
 
-// In the Arc layout, Ctrl/Cmd+D pins the current tab instead, as in Arc.
+// In the Elytra layout, Ctrl/Cmd+D pins the current tab instead, as in Arc.
 void Bookmarks::update_toggle_bookmark_shortcut()
 {
     auto const& tab_settings = Application::settings().tab_settings();
-    auto is_arc_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Arc;
-    m_toggle_bookmark_action->setShortcut(is_arc_layout ? QKeySequence() : QKeySequence(Qt::CTRL | Qt::Key_D));
+    auto is_elytra_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
+    m_toggle_bookmark_action->setShortcut(is_elytra_layout ? QKeySequence() : QKeySequence(Qt::CTRL | Qt::Key_D));
 }
 
 void Bookmarks::create_actions()

@@ -336,7 +336,7 @@ ErrorOr<Database::MigrationOutcome> SessionStore::PersistedStorage::migrate_sche
                 WHERE url LIKE 'file:%' AND (origin_kind IN (2, 4) OR (origin_kind = 3 AND origin_scheme IN ('file', 'resource')));
             )#"sv,
         },
-        // The Arc layout's pinned items and Favorites outlive their tabs, which name the item they show. 0 is none.
+        // The Elytra layout's pinned items and Favorites outlive their tabs, which name the item they show. 0 is none.
         {
             .version = SESSIONS_SCHEMA_SIDEBAR_ITEM_VERSION,
             .sql = R"#(

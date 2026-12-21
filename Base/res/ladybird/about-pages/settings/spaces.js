@@ -169,7 +169,7 @@ window.addEventListener("focus", loadSpaces);
 
 document.addEventListener("WebUIMessage", event => {
     if (event.detail.name === "loadSettings" && Object.hasOwn(event.detail.data, "tabs")) {
-        isElytraLayout = event.detail.data.tabs?.sidebarLayout === "arc";
+        isElytraLayout = event.detail.data.tabs?.sidebarLayout === "elytra";
         updateVisibility();
         if (isElytraLayout) loadSpaces();
     } else if (event.detail.name === "elytraSpaces") {
