@@ -48,8 +48,9 @@ struct BrowserSession {
         auto environment = QProcessEnvironment::systemEnvironment();
         for (auto variable : { "XDG_DATA_HOME", "XDG_CACHE_HOME", "LOCALAPPDATA" })
             environment.insert(variable, profile.path());
-#ifndef AK_OS_LINUX
-        // Only the Linux test build imports the offscreen plugin into the browser.
+#if !defined(AK_OS_LINUX) && !defined(AK_OS_MACOS)
+        // Only the Linux test build imports the offscreen plugin into the browser. On macOS, Qt loads it from its
+        // plugin directory, which keeps the browser's windows off the screen while the tests run.
         environment.remove("QT_QPA_PLATFORM");
 #endif
 #if defined(AK_OS_MACOS) && defined(HAS_ADDRESS_SANITIZER)
