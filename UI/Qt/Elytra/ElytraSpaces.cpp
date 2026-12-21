@@ -8,6 +8,8 @@
 #include <AK/TemporaryChange.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraSidebar.h>
+#include <UI/Qt/Elytra/ElytraSidebarSections.h>
 #include <UI/Qt/Elytra/ElytraSpaceSwitcher.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/Elytra/ElytraTheme.h>
@@ -163,7 +165,7 @@ ElytraSpaces::ElytraSpaces(BrowserWindow& window)
     // Only a tab of this window that isn't a Favorite, and isn't in the space already, moves to it.
     m_switcher->can_accept_tab_drop = [this](auto space_id) {
         auto* tab = TabBar::dragged_tab();
-        return tab && is_active() && m_window.tab_index(tab) >= 0 && !m_window.tab_is_favorite(*tab) && space_of(*tab) != space_id;
+        return tab && is_active() && m_window.tab_index(tab) >= 0 && !m_window.elytra_sidebar().tab_is_favorite(*tab) && space_of(*tab) != space_id;
     };
     m_switcher->on_tab_dropped = [this](auto space_id) {
         if (auto* tab = TabBar::dragged_tab(); tab && m_window.tab_index(tab) >= 0)
@@ -205,7 +207,7 @@ WebView::SidebarStore& ElytraSpaces::store() const
 
 bool ElytraSpaces::is_active() const
 {
-    return m_window.elytra_sidebar_is_active();
+    return m_window.elytra_sidebar().is_active();
 }
 
 WebView::SidebarSpaceId ElytraSpaces::current_space_id() const
@@ -398,7 +400,7 @@ void ElytraSpaces::will_sync_with_sidebar_store()
         persist_window_space();
     }
     m_current_space_index = store().index_of_space(m_current_space).value_or(0);
-    m_window.tab_widget().tab_bar()->set_sidebar_space_id(m_current_space);
+    m_window.tab_widget().tab_bar()->elytra_sections().set_space_id(m_current_space);
 
     show_current_space(!m_is_switching);
     close_tabs_of_removed_spaces();
@@ -563,7 +565,7 @@ void ElytraSpaces::switch_to_space(WebView::SidebarSpaceId space_id, Transition 
         m_current_space = space_id;
         persist_window_space();
         // NB: The window makes tabs for the new space's pinned items as it shows them, and this shows the space's tabs.
-        m_window.sync_with_sidebar_store();
+        m_window.elytra_sidebar().sync_with_sidebar_store();
     }
     show_current_space(true);
     update_chrome();
@@ -652,7 +654,7 @@ void ElytraSpaces::update_chrome()
 
 bool ElytraSpaces::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::Wheel && is_active() && m_window.tab_widget().tab_bar()->shows_sidebar_sections())
+    if (event->type() == QEvent::Wheel && is_active() && m_window.tab_widget().tab_bar()->elytra_sections().is_shown())
         return handle_wheel(*static_cast<QWheelEvent*>(event));
     return QObject::eventFilter(watched, event);
 }
@@ -857,7 +859,7 @@ void ElytraSpaces::add_to_tab_context_menu(Tab& tab, QMenu& menu, QAction* after
     QPointer<Tab> target_tab = &tab;
     connect(&menu, &QMenu::aboutToShow, move_menu, [this, target_tab, move_menu] {
         // A Favorite belongs to every space, so it doesn't move to one.
-        auto shows = target_tab && is_active() && !m_window.tab_is_favorite(*target_tab) && !tab_is_hidden(*target_tab);
+        auto shows = target_tab && is_active() && !m_window.elytra_sidebar().tab_is_favorite(*target_tab) && !tab_is_hidden(*target_tab);
         move_menu->menuAction()->setVisible(shows);
     });
     connect(move_menu, &QMenu::aboutToShow, this, [this, target_tab, move_menu] {

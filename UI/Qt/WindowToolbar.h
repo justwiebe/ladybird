@@ -69,6 +69,7 @@ public:
     void bind(Tab*);
     QAction& zoom_level_action() const { return m_zoom_level_action.action(); }
     void release_location_edit(Tab&);
+    // Elytra: The Elytra layout's hidden sidebar stays out while its address field has the keyboard.
     bool location_edit_has_focus() const;
 
     // While the sidebar is collapsed, the toolbar holds the Ladybird button and the left sidebar's toggle here.

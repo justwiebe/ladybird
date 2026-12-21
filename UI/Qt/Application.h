@@ -22,6 +22,7 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/ProcessSnapshot.h>
+// Elytra:
 #include <LibWebView/SidebarStore.h>
 #include <LibWebView/UpdateCheck.h>
 #include <UI/Qt/BrowserWindow.h>
@@ -111,8 +112,8 @@ public:
 
     // The windows and tabs of each kind of window, which this run keeps for the next one unless they are private.
     static SessionStore& session_store(WebView::IsPrivate);
-    // The Elytra layout's Favorites and pinned items, which every window that isn't private shows. After changing them,
-    // call sidebar_items_changed() for the windows to show the change.
+    // Elytra: The Elytra layout's Favorites and pinned items, which every window that isn't private shows. After
+    //         changing them, call sidebar_items_changed() for the windows to show the change. (See ElytraSidebar.cpp.)
     static WebView::SidebarStore& sidebar_store() { return *s_the->m_sidebar_store; }
     void sidebar_items_changed();
 
@@ -423,6 +424,7 @@ private:
     OwnPtr<SoftwareUpdater> m_software_updater;
 #endif
     OwnPtr<SessionStore> m_session_store;
+    // Elytra:
     OwnPtr<WebView::SidebarStore> m_sidebar_store;
     OwnPtr<SessionStore> m_private_session_store;
     OwnPtr<WebView::FaviconStore> m_favicon_store;
@@ -478,6 +480,7 @@ private:
     QAction* m_move_focus_action { nullptr };
 
     QAction* m_toggle_sidebar_action { nullptr };
+    // Elytra:
     QAction* m_toggle_pin_tab_action { nullptr };
     QAction* m_toggle_menu_bar_action { nullptr };
 

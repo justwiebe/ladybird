@@ -12,18 +12,13 @@
 #include <AK/NeverDestroyed.h>
 #include <AK/Platform.h>
 #include <AK/StdLibExtras.h>
-#include <AK/TemporaryChange.h>
 #include <AK/TypeCasts.h>
 #include <AK/Vector.h>
 #include <LibCore/BrowserVersion.h>
 #include <LibCore/EventLoop.h>
 #include <LibURL/Parser.h>
-#include <LibURL/Site.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/HistoryStore.h>
-#include <LibWebView/SidebarStore.h>
-// Elytra:
-#include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BackgroundTabLoader.h>
@@ -31,6 +26,10 @@
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/DevToolsBanner.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSidebar.h>
+#include <UI/Qt/Elytra/ElytraSidebarChrome.h>
+#include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/ExtensionPopover.h>
 #include <UI/Qt/ExtensionShortcut.h>
 #include <UI/Qt/ExtensionSidePanel.h>
@@ -56,18 +55,14 @@
 #include <QAbstractButton>
 #include <QActionGroup>
 #include <QApplication>
-#include <QBuffer>
 #include <QContextMenuEvent>
 #include <QCursor>
 #include <QFocusEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
-#include <QLineEdit>
-#include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
@@ -475,6 +470,8 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     m_tabs_container->on_vertical_tabs_toggle_requested = [this] {
         toggle_sidebar();
     };
+    // Elytra: The window's tabs show the Elytra layout's Favorites and pinned items from here on.
+    m_elytra_sidebar = new ElytraSidebar(*this);
     update_tabs_display();
 
     m_screen_observer = new WindowScreenObserver(*this);
@@ -529,33 +526,6 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
         fullscreen_mode().exit(FullscreenMode::ExitInitiatedBy::UI);
     });
     QObject::connect(m_tabs_container, &TabWidget::tab_close_requested, this, &BrowserWindow::request_to_close_tab);
-
-    auto* tab_bar = m_tabs_container->tab_bar();
-    tab_bar->on_sidebar_tab_dropped = [this](Tab& tab, SidebarDropTarget target) {
-        drop_tab_in_sidebar(tab, target);
-    };
-    tab_bar->on_sidebar_folder_toggled = [this](WebView::SidebarItemId folder_id) {
-        toggle_sidebar_folder(folder_id);
-    };
-    tab_bar->on_sidebar_folder_context_menu = [this](WebView::SidebarItemId folder_id, QPoint global_position) {
-        show_sidebar_folder_context_menu(folder_id, global_position);
-    };
-    tab_bar->on_sidebar_divider_context_menu = [this](QPoint global_position) {
-        show_sidebar_divider_context_menu(global_position);
-    };
-    tab_bar->on_clear_today_tabs = [this] {
-        clear_today_tabs();
-    };
-    tab_bar->on_back_to_pinned_url = [this](Tab& tab) {
-        go_back_to_pinned_url(tab);
-    };
-    tab_bar->tab_is_away_from_pinned_site = [this](Tab const& tab) {
-        return tab_is_away_from_pinned_site(tab);
-    };
-    // NB: The window gets its tabs after it's made, and then shows the sidebar's items among them.
-    QTimer::singleShot(0, this, [this] {
-        sync_with_sidebar_store();
-    });
     QObject::connect(m_tabs_container->tab_bar(), &QTabBar::tabMoved, this, [this](int, int to) {
         sync_session_tab_order();
         // NB: The tab widget moved the tab before this, as it connected first.
@@ -778,11 +748,13 @@ enum class TabLayoutChoice : u8 {
     AlongTheTop,
     DownTheLeftSide,
     DownTheRightSide,
+    // Elytra: The Elytra layout takes the place of everything in the sidebar.
     Elytra,
 };
 
 static TabLayoutChoice tab_layout_choice(WebView::TabSettings const& tab_settings)
 {
+    // Elytra:
     if (tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra)
         return TabLayoutChoice::Elytra;
     if (!tab_settings.vertical_tabs_enabled)
@@ -822,8 +794,8 @@ void BrowserWindow::initialize_window_context_menu()
         m_tab_layout_actions->addAction(action);
         QObject::connect(action, &QAction::triggered, this, [choice] {
             auto tab_settings = Application::settings().tab_settings();
-            // NB: The Elytra layout implies the sidebar settings that go with it (see
-            //     WebView::Settings::set_tab_settings()).
+            // Elytra: The Elytra layout implies the sidebar settings that go with it (see
+            //         WebView::Settings::set_tab_settings()).
             tab_settings.sidebar_layout = choice == TabLayoutChoice::Elytra ? WebView::SidebarLayout::Elytra : WebView::SidebarLayout::Classic;
             tab_settings.vertical_tabs_enabled = choice != TabLayoutChoice::AlongTheTop;
             tab_settings.everything_in_sidebar = choice == TabLayoutChoice::Elytra;
@@ -837,6 +809,7 @@ void BrowserWindow::initialize_window_context_menu()
     add_tab_layout("Along the &Top", TabLayoutChoice::AlongTheTop);
     add_tab_layout("Down the &Left Side", TabLayoutChoice::DownTheLeftSide);
     add_tab_layout("Down the &Right Side", TabLayoutChoice::DownTheRightSide);
+    // Elytra:
     add_tab_layout("&Elytra", TabLayoutChoice::Elytra);
 }
 
@@ -859,6 +832,7 @@ void BrowserWindow::update_tabs_display()
     // starts in, and every window takes it again when the layout changes, since that can open the sidebar to show it.
     // NB: With everything in the sidebar, the sidebar is on the left, beside the traffic lights.
     auto position = settings.everything_in_sidebar ? WebView::VerticalTabsPosition::Left : settings.vertical_tabs_position;
+    // Elytra:
     SidebarLayout layout { settings.vertical_tabs_enabled, settings.everything_in_sidebar, position, settings.sidebar_layout };
     if (m_sidebar_layout != layout) {
         m_sidebar_layout = layout;
@@ -867,16 +841,18 @@ void BrowserWindow::update_tabs_display()
         update();
     }
 
-    // NB: The layout comes before whether the sidebar is open, as the Elytra layout hides its sidebar rather than
-    //     collapsing it.
+    // Elytra: The layout comes before whether the sidebar is open, as the Elytra layout hides its sidebar rather than
+    //         collapsing it.
     m_tabs_container->set_vertical_tabs_enabled(settings.vertical_tabs_enabled);
     m_tabs_container->set_vertical_tabs_expand_on_hover(settings.vertical_tabs_expand_on_hover);
     m_tabs_container->set_vertical_tabs_position(position);
     m_tabs_container->set_everything_in_sidebar(settings.everything_in_sidebar);
-    m_tabs_container->set_sidebar_layout(settings.sidebar_layout);
+    // Elytra:
+    m_tabs_container->elytra_chrome().set_sidebar_layout(settings.sidebar_layout);
     m_tabs_container->set_vertical_tabs_expanded(m_sidebar_expanded);
     m_tabs_container->tab_bar()->set_horizontal_tab_min_width_preset(settings.horizontal_tab_min_width_preset);
-    sync_with_sidebar_store();
+    // Elytra:
+    m_elytra_sidebar->sync_with_sidebar_store();
 }
 
 void BrowserWindow::toggle_sidebar()
@@ -971,7 +947,8 @@ void BrowserWindow::restore_tabs(Vector<RestoredSessionTab> const& tabs, i64 act
     create_restored_tab(tabs[active_index], 0, false);
     for (size_t i = 0; i < tabs.size(); ++i) {
         if (i != active_index)
-            create_restored_tab(tabs[i], static_cast<int>(i), !tabs[i].pinned || tabs[i].sidebar_item_id.has_value());
+            // Elytra: A pinned item waits to load until it's selected.
+            create_restored_tab(tabs[i], static_cast<int>(i), !tabs[i].pinned || m_elytra_sidebar->restored_tab_has_item(tabs[i]));
     }
 }
 
@@ -1017,7 +994,8 @@ Tab& BrowserWindow::create_restored_tab(RestoredSessionTab const& restored, int 
         };
         auto* tab = new Tab(this, AK::move(deferred_tab));
         tab->set_pinned(restored.pinned);
-        tab->set_sidebar_item_id(restored.sidebar_item_id);
+        // Elytra:
+        m_elytra_sidebar->restore_item_of_tab(*tab, restored);
         m_tabs_container->insert_tab(index, tab, tab->title());
         initialize_tab(tab);
         tab_title_changed(m_tabs_container->index_of(tab), tab->title());
@@ -1028,7 +1006,8 @@ Tab& BrowserWindow::create_restored_tab(RestoredSessionTab const& restored, int 
     // The tab already has a row, so initialize_tab() doesn't register a new one.
     tab->set_session_tab_id(restored.tab_id);
     tab->set_pinned(restored.pinned);
-    tab->set_sidebar_item_id(restored.sidebar_item_id);
+    // Elytra:
+    m_elytra_sidebar->restore_item_of_tab(*tab, restored);
 
     if (!m_current_tab)
         set_current_tab(tab);
@@ -1523,11 +1502,9 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
 {
     cancel_window_close_preflight();
 
-    // In the Elytra layout, closing a Favorite or a pinned item unloads it, and its row stays.
-    if (auto* tab = m_tabs_container->tab(index); tab && keep_for_reopening == SessionStore::KeepForReopening::Yes && tab_is_pinned_item(*tab)) {
-        unload_pinned_tab(*tab);
+    // Elytra: Closing a Favorite or a pinned item unloads it, and its row stays.
+    if (m_elytra_sidebar->close_tab_unloads_it(index, keep_for_reopening))
         return true;
-    }
 
     if (m_tabs_container->count() == 1) {
         QPointer<Tab> tab_to_close = m_tabs_container->tab(index);
@@ -1724,11 +1701,9 @@ void BrowserWindow::pin_tab(Tab& tab, Optional<int> pinned_index)
     if (index < 0 || tab.is_pinned())
         return;
 
-    // In the Elytra layout, a pinned tab is one of the sidebar's items.
-    if (elytra_sidebar_is_active() && !m_is_syncing_with_sidebar_store && !tab.sidebar_item_id().has_value()) {
-        pin_tab_in_sidebar(tab, m_elytra_spaces->pinned_location(), {});
+    // Elytra: A pinned tab is one of the sidebar's items.
+    if (m_elytra_sidebar->pin_tab_as_item(tab))
         return;
-    }
 
     auto pinned_count = pinned_tab_count();
     auto destination = clamp(pinned_index.value_or(pinned_count), 0, pinned_count);
@@ -1744,18 +1719,8 @@ void BrowserWindow::unpin_tab(Tab& tab)
     if (index < 0 || !tab.is_pinned())
         return;
 
-    // Unpinning a tab that shows one of the sidebar's items deletes the item, in every window, and leaves the tab among
-    // Today's tabs.
-    Optional<WebView::SidebarItemId> removed_item;
-    if (!m_is_syncing_with_sidebar_store && sidebar_item_of(tab).has_value()) {
-        removed_item = tab.sidebar_item_id();
-        bind_tab_to_sidebar_item(tab, {});
-        Application::sidebar_store().remove_item(*removed_item);
-    }
-    ScopeGuard notify_windows = [&] {
-        if (removed_item.has_value())
-            Application::the().sidebar_items_changed();
-    };
+    // Elytra: Unpinning a tab deletes the sidebar's item that it shows.
+    auto elytra_item_removal = m_elytra_sidebar->will_unpin_tab(tab);
 
     auto destination = pinned_tab_count() - 1;
     tab.set_pinned(false);
@@ -1773,6 +1738,7 @@ void BrowserWindow::pinned_state_changed(Tab& tab)
     }
     update_tab_close_button(tab);
     m_tabs_container->update_tab_layout();
+    // Elytra: The Pin Tab action names what it does.
     Application::the().update_vertical_tabs_action();
 }
 
@@ -1780,521 +1746,6 @@ void BrowserWindow::activate_first_unpinned_tab()
 {
     if (auto first_unpinned = pinned_tab_count(); first_unpinned < m_tabs_container->count())
         activate_tab(first_unpinned);
-}
-
-bool BrowserWindow::shows_sidebar_items() const
-{
-    // NB: A private window keeps nothing for later, and a popup has no sidebar of its own.
-    return m_is_private == WebView::IsPrivate::No && m_is_popup_window == IsPopupWindow::No;
-}
-
-bool BrowserWindow::elytra_sidebar_is_active() const
-{
-    return shows_sidebar_items() && m_tabs_container->is_elytra_layout();
-}
-
-Optional<WebView::SidebarItem const&> BrowserWindow::sidebar_item_of(Tab const& tab) const
-{
-    if (!shows_sidebar_items() || !tab.sidebar_item_id().has_value())
-        return {};
-    return Application::sidebar_store().item(*tab.sidebar_item_id());
-}
-
-bool BrowserWindow::tab_is_pinned_item(Tab const& tab) const
-{
-    return elytra_sidebar_is_active() && sidebar_item_of(tab).has_value();
-}
-
-bool BrowserWindow::tab_is_favorite(Tab const& tab) const
-{
-    if (!elytra_sidebar_is_active())
-        return false;
-    auto item = sidebar_item_of(tab);
-    return item.has_value() && item->is_favorite();
-}
-
-bool BrowserWindow::tab_is_away_from_pinned_url(Tab const& tab) const
-{
-    auto item = sidebar_item_of(tab);
-    if (!item.has_value() || !item->home_url.has_value())
-        return false;
-    return !tab.url().equals(*item->home_url, URL::ExcludeFragment::Yes);
-}
-
-// A pinned tab is away from its site once it shows a page of another site than the one it was pinned at. A page without
-// a site of its own, such as about:blank, is away from anything but itself.
-bool BrowserWindow::tab_is_away_from_pinned_site(Tab const& tab) const
-{
-    auto item = sidebar_item_of(tab);
-    if (!item.has_value() || !item->home_url.has_value())
-        return false;
-    auto origin = tab.url().origin();
-    auto home_origin = item->home_url->origin();
-    if (origin.is_opaque() || home_origin.is_opaque())
-        return tab_is_away_from_pinned_url(tab);
-    return !(URL::Site::obtain(origin) == URL::Site::obtain(home_origin));
-}
-
-static Optional<ByteBuffer> favicon_png_of(QIcon const& icon)
-{
-    if (icon.isNull())
-        return {};
-    QByteArray bytes;
-    QBuffer buffer(&bytes);
-    buffer.open(QIODevice::WriteOnly);
-    if (!icon.pixmap(QSize(2 * TAB_ICON_SIZE, 2 * TAB_ICON_SIZE)).save(&buffer, "PNG"))
-        return {};
-    auto png = ByteBuffer::copy(bytes.constData(), static_cast<size_t>(bytes.size()));
-    if (png.is_error())
-        return {};
-    return png.release_value();
-}
-
-void BrowserWindow::bind_tab_to_sidebar_item(Tab& tab, Optional<WebView::SidebarItemId> item_id)
-{
-    if (tab.sidebar_item_id() == item_id)
-        return;
-    tab.set_sidebar_item_id(item_id);
-    if (auto session_tab_id = tab.session_tab_id(); session_tab_id.has_value()) {
-        if (auto result = session().tab_sidebar_item_changed(*session_tab_id, item_id); result.is_error())
-            dbgln("Unable to record the tab's sidebar item in the session store: {}", result.error());
-    }
-}
-
-// Pinning creates the tab's item, or moves the item it has. The other windows then show the change too.
-void BrowserWindow::pin_tab_in_sidebar(Tab& tab, WebView::SidebarLocation location, Optional<size_t> index)
-{
-    auto& store = Application::sidebar_store();
-    if (auto item = sidebar_item_of(tab); item.has_value()) {
-        auto siblings = store.children_of(location);
-        auto destination = min(index.value_or(siblings.size()), siblings.size());
-        if (auto result = store.move_item(item->id, location, destination); result.is_error()) {
-            dbgln("Unable to move the pinned tab: {}", result.error());
-            return;
-        }
-    } else {
-        auto item_id = store.add_tab(location, index, ak_string_from_qstring(tab.title()), tab.url(), favicon_png_of(tab.favicon()));
-        if (item_id.is_error()) {
-            dbgln("Unable to pin the tab: {}", item_id.error());
-            return;
-        }
-        bind_tab_to_sidebar_item(tab, item_id.value());
-    }
-
-    if (!tab.is_pinned())
-        pin_tab(tab);
-    Application::the().sidebar_items_changed();
-}
-
-Tab& BrowserWindow::create_tab_for_sidebar_item(WebView::SidebarItem const& item, int index)
-{
-    auto const& home_url = *item.home_url;
-    auto favicon = item.icon.has_value() ? favicon_from_png(item.icon->bytes(), TAB_ICON_SIZE) : favicon_for_unloaded_tab(home_url, history_entry_for_url(home_url));
-    DeferredTab deferred_tab {
-        .session_tab_id = {},
-        .url = home_url,
-        .title = item.title.is_empty() ? qstring_from_ak_string(home_url.serialize()) : qstring_from_ak_string(item.title),
-        .favicon = AK::move(favicon),
-        .history = {},
-        .discarded_tab_state_id = {},
-        .first_load = home_url,
-    };
-    auto* tab = new Tab(this, AK::move(deferred_tab));
-    tab->set_pinned(true);
-    m_tabs_container->insert_tab(index, tab, tab->title());
-    initialize_tab(tab);
-    bind_tab_to_sidebar_item(*tab, item.id);
-    pinned_state_changed(*tab);
-    tab_title_changed(m_tabs_container->index_of(tab), tab->title());
-    tab_favicon_changed(m_tabs_container->index_of(tab), tab->favicon());
-    return *tab;
-}
-
-// Closing a pinned item keeps its row: its tab is unloaded, and loads the URL it was pinned at once it is selected again.
-void BrowserWindow::unload_pinned_tab(Tab& tab)
-{
-    auto item = sidebar_item_of(tab);
-    auto index = tab_index(&tab);
-    if (!item.has_value() || index < 0)
-        return;
-
-    if (&tab == m_current_tab) {
-        // The nearest loaded tab takes over, or else the nearest tab, or else a new one.
-        Optional<int> nearest_loaded;
-        Optional<int> nearest;
-        for (int distance = 1; distance < tab_count() && !nearest_loaded.has_value(); ++distance) {
-            for (auto candidate : { index + distance, index - distance }) {
-                if (candidate < 0 || candidate >= tab_count())
-                    continue;
-                if (!nearest.has_value())
-                    nearest = candidate;
-                if (!nearest_loaded.has_value() && tab_at(candidate)->is_loaded())
-                    nearest_loaded = candidate;
-            }
-        }
-        if (auto other = nearest_loaded.has_value() ? nearest_loaded : nearest; other.has_value())
-            activate_tab(*other);
-        else
-            create_new_tab(Web::HTML::ActivateTab::Yes, TabLocation::end());
-        index = tab_index(&tab);
-    }
-
-    if (!tab.is_loaded())
-        return;
-
-    auto const& home_url = *item->home_url;
-    DeferredTab deferred_tab {
-        .session_tab_id = tab.session_tab_id(),
-        .url = home_url,
-        .title = item->title.is_empty() ? qstring_from_ak_string(home_url.serialize()) : qstring_from_ak_string(item->title),
-        .favicon = item->icon.has_value() ? favicon_from_png(item->icon->bytes(), TAB_ICON_SIZE) : tab.favicon(),
-        .history = {},
-        .discarded_tab_state_id = {},
-        .first_load = home_url,
-    };
-    auto* unloaded_tab = new Tab(this, AK::move(deferred_tab));
-    unloaded_tab->set_pinned(true);
-    unloaded_tab->set_sidebar_item_id(item->id);
-    for (auto& background_tab : m_background_tabs_from_current_tab) {
-        if (background_tab == &tab)
-            background_tab = unloaded_tab;
-    }
-    for (int i = 0; i < m_tabs_container->count(); ++i) {
-        if (auto* other_tab = m_tabs_container->tab(i))
-            other_tab->did_replace_tab(tab, *unloaded_tab);
-    }
-
-    // The session keeps the pinned URL for the tab, without the history it had, so it comes back as its row shows it.
-    if (auto session_tab_id = tab.session_tab_id(); session_tab_id.has_value())
-        session().update_tab_state({ .tab_id = *session_tab_id, .history = {}, .url = home_url });
-    // NB: The view may still report its history until it's deleted.
-    tab.clear_session_tab_id();
-
-    uninitialize_tab(&tab);
-    {
-        auto batch = batch_reports_to_hub();
-        m_tabs_container->replace_tab(index, unloaded_tab);
-        report_window_to_hub();
-    }
-    initialize_tab(unloaded_tab);
-    tab_title_changed(index, unloaded_tab->title());
-    tab_favicon_changed(index, unloaded_tab->favicon());
-    m_tabs_container->tab_bar()->sidebar_items_changed();
-    tab.deleteLater();
-}
-
-void BrowserWindow::sync_with_sidebar_store()
-{
-    // NB: A window without tabs is still being built. It syncs once it has them.
-    if (!shows_sidebar_items() || m_is_syncing_with_sidebar_store || m_tabs_container->count() == 0)
-        return;
-    // Elytra: The strip holds the shown space's tabs.
-    m_elytra_spaces->will_sync_with_sidebar_store();
-
-    auto& store = Application::sidebar_store();
-    auto is_elytra = elytra_sidebar_is_active();
-    m_tabs_container->tab_bar()->set_sidebar_store(is_elytra ? &store : nullptr);
-    if (!is_elytra) {
-        for (int i = 0; i < m_tabs_container->count(); ++i)
-            update_tab_close_button(*m_tabs_container->tab(i));
-        return;
-    }
-
-    TemporaryChange syncing { m_is_syncing_with_sidebar_store, true };
-
-    // A tab whose item is gone, as it was unpinned in another window, stays only if it has loaded, among Today's tabs.
-    for (int i = m_tabs_container->count() - 1; i >= 0; --i) {
-        auto* tab = m_tabs_container->tab(i);
-        if (!tab->sidebar_item_id().has_value() || store.contains(*tab->sidebar_item_id()))
-            continue;
-        bind_tab_to_sidebar_item(*tab, {});
-        if (!tab->is_loaded() && tab != m_current_tab && m_tabs_container->count() > 1)
-            close_tab_without_keeping_it(i);
-        else if (tab->is_pinned())
-            unpin_tab(*tab);
-    }
-
-    // Each item shows in one tab. A tab of an item that another tab already shows, or one that isn't pinned, as after it
-    // was unpinned in another layout, lets go of it.
-    HashMap<WebView::SidebarItemId, Tab*> tab_of_item;
-    for (int i = 0; i < m_tabs_container->count(); ++i) {
-        auto* tab = m_tabs_container->tab(i);
-        auto item_id = tab->sidebar_item_id();
-        if (!item_id.has_value())
-            continue;
-        if (!tab->is_pinned() || tab_of_item.contains(*item_id)) {
-            bind_tab_to_sidebar_item(*tab, {});
-            if (tab->is_pinned())
-                unpin_tab(*tab);
-            continue;
-        }
-        tab_of_item.set(*item_id, tab);
-    }
-
-    // A pinned tab from before the Elytra layout becomes a Favorite, as it was a tile at the top of the sidebar. If one
-    // of the items is pinned at its URL and has no tab here yet, the tab shows that one instead.
-    for (int i = 0; i < m_tabs_container->count(); ++i) {
-        auto* tab = m_tabs_container->tab(i);
-        if (!tab->is_pinned() || tab->sidebar_item_id().has_value())
-            continue;
-        if (auto existing = store.find_tab_with_home_url(tab->url()); existing.has_value() && !tab_of_item.contains(*existing)) {
-            bind_tab_to_sidebar_item(*tab, *existing);
-            tab_of_item.set(*existing, tab);
-            continue;
-        }
-        auto item_id = store.add_tab(WebView::SidebarLocation::favorites(), {}, ak_string_from_qstring(tab->title()), tab->url(), favicon_png_of(tab->favicon()));
-        if (item_id.is_error())
-            continue;
-        bind_tab_to_sidebar_item(*tab, item_id.value());
-        tab_of_item.set(item_id.value(), tab);
-    }
-
-    // Every item has a tab, unloaded until it's selected, and the pinned tabs are in the order the sidebar shows them.
-    auto order = store.tabs_in_sidebar_order(m_elytra_spaces->current_space_id());
-    for (auto item_id : order) {
-        if (tab_of_item.contains(item_id))
-            continue;
-        auto const& item = *store.item(item_id);
-        if (!item.home_url.has_value())
-            continue;
-        tab_of_item.set(item_id, &create_tab_for_sidebar_item(item, pinned_tab_count()));
-    }
-
-    int place = 0;
-    for (auto item_id : order) {
-        auto tab = tab_of_item.get(item_id);
-        if (!tab.has_value())
-            continue;
-        if (auto index = tab_index(*tab); index >= 0 && index != place)
-            m_tabs_container->tab_bar()->moveTab(index, place);
-        ++place;
-    }
-
-    for (int i = 0; i < m_tabs_container->count(); ++i)
-        update_tab_close_button(*m_tabs_container->tab(i));
-    m_tabs_container->tab_bar()->sidebar_items_changed();
-    m_tabs_container->update_tab_layout();
-}
-
-void BrowserWindow::set_tab_favorite(Tab& tab, bool favorite)
-{
-    if (!elytra_sidebar_is_active())
-        return;
-    pin_tab_in_sidebar(tab, favorite ? WebView::SidebarLocation::favorites() : m_elytra_spaces->pinned_location(), {});
-}
-
-void BrowserWindow::populate_move_to_folder_menu(Tab& tab, QMenu& menu)
-{
-    menu.clear();
-    auto& store = Application::sidebar_store();
-    auto item = sidebar_item_of(tab);
-    QPointer<Tab> target_tab = &tab;
-
-    auto add_choice = [&](QString const& text, WebView::SidebarLocation location) {
-        auto* action = menu.addAction(text);
-        action->setEnabled(!item.has_value() || item->location() != location);
-        QObject::connect(action, &QAction::triggered, this, [this, target_tab, location] {
-            if (target_tab)
-                pin_tab_in_sidebar(*target_tab, location, {});
-        });
-    };
-
-    add_choice("&Pinned Tabs", m_elytra_spaces->pinned_location());
-    for (auto const& row : store.rows(m_elytra_spaces->pinned_location())) {
-        auto const& folder = *store.item(row.id);
-        if (!folder.is_folder())
-            continue;
-        auto indent = QString(static_cast<qsizetype>(row.depth + 1) * 4, QLatin1Char(' '));
-        add_choice(indent + qstring_from_ak_string(folder.title), m_elytra_spaces->pinned_location(folder.id));
-    }
-    menu.addSeparator();
-    auto* new_folder = menu.addAction("&New Folder…");
-    QObject::connect(new_folder, &QAction::triggered, this, [this, target_tab] {
-        if (target_tab)
-            create_sidebar_folder({}, target_tab);
-    });
-}
-
-void BrowserWindow::go_back_to_pinned_url(Tab& tab)
-{
-    auto item = sidebar_item_of(tab);
-    if (!item.has_value() || !item->home_url.has_value())
-        return;
-    auto home_url = *item->home_url;
-    activate_tab(tab_index(&tab));
-    if (tab.is_loaded())
-        tab.navigate(home_url);
-}
-
-void BrowserWindow::set_pinned_url_to_current_page(Tab& tab)
-{
-    auto item = sidebar_item_of(tab);
-    if (!item.has_value() || !tab.is_loaded())
-        return;
-    auto& store = Application::sidebar_store();
-    auto item_id = item->id;
-    store.set_home_url(item_id, tab.url());
-    store.set_title(item_id, ak_string_from_qstring(tab.title()));
-    store.set_icon(item_id, favicon_png_of(tab.favicon()));
-    m_tabs_container->tab_bar()->sidebar_items_changed();
-}
-
-// The tab lands where it was dropped: among the Favorites or the pinned items, which pins it, or among Today's tabs,
-// which unpins it.
-void BrowserWindow::drop_tab_in_sidebar(Tab& tab, SidebarDropTarget target)
-{
-    if (!elytra_sidebar_is_active() || tab_index(&tab) < 0)
-        return;
-
-    if (target.section == SidebarDropTarget::Section::Today) {
-        auto was_pinned = tab.is_pinned();
-        auto old_today_index = tab_index(&tab) - pinned_tab_count();
-        if (was_pinned)
-            unpin_tab(tab);
-        auto today_index = static_cast<int>(target.index);
-        // NB: The index counts a tab that stays among Today's tabs in its old place.
-        if (!was_pinned && today_index > old_today_index)
-            --today_index;
-        move_tab(tab_index(&tab), pinned_tab_count() + today_index);
-        return;
-    }
-
-    auto location = target.section == SidebarDropTarget::Section::Favorites
-        ? WebView::SidebarLocation::favorites()
-        : m_elytra_spaces->pinned_location(target.parent_folder_id);
-    auto index = target.index;
-    // NB: The store counts the item's place among the others, without it.
-    if (auto item = sidebar_item_of(tab); item.has_value() && item->location() == location) {
-        auto siblings = Application::sidebar_store().children_of(location);
-        if (auto current = siblings.find_first_index(item->id); current.has_value() && *current < index)
-            --index;
-    }
-    pin_tab_in_sidebar(tab, location, index);
-}
-
-void BrowserWindow::clear_today_tabs()
-{
-    auto pinned_count = pinned_tab_count();
-    if (pinned_count == m_tabs_container->count())
-        return;
-
-    // The current tab goes over to a pinned tab first, a loaded one if there is one, or to a new tab that stays.
-    QPointer<Tab> kept_tab;
-    if (m_current_tab && !m_current_tab->is_pinned()) {
-        Optional<int> pinned_tab;
-        for (int i = 0; i < pinned_count; ++i) {
-            if (!pinned_tab.has_value() || tab_at(i)->is_loaded())
-                pinned_tab = i;
-            if (tab_at(i)->is_loaded())
-                break;
-        }
-        if (pinned_tab.has_value())
-            activate_tab(*pinned_tab);
-        else
-            kept_tab = &create_new_tab(Web::HTML::ActivateTab::Yes, TabLocation::end());
-    }
-
-    Vector<QPointer<Tab>> tabs_to_close;
-    for (int i = pinned_tab_count(); i < m_tabs_container->count(); ++i) {
-        if (auto* tab = tab_at(i); tab != kept_tab)
-            tabs_to_close.append(tab);
-    }
-    for (auto& tab : tabs_to_close) {
-        if (tab)
-            request_to_close_tab(tab_index(tab));
-    }
-}
-
-void BrowserWindow::create_sidebar_folder(Optional<WebView::SidebarItemId> parent_folder_id, Tab* tab_to_move)
-{
-    QPointer<Tab> target_tab = tab_to_move;
-    bool accepted = false;
-    auto name = QInputDialog::getText(this, "New Folder", "Name:", QLineEdit::Normal, "New Folder", &accepted).trimmed();
-    if (!accepted)
-        return;
-    if (name.isEmpty())
-        name = "New Folder";
-
-    auto& store = Application::sidebar_store();
-    auto folder_id = store.add_folder(m_elytra_spaces->pinned_location(parent_folder_id), {}, ak_string_from_qstring(name));
-    if (folder_id.is_error()) {
-        dbgln("Unable to create the folder: {}", folder_id.error());
-        return;
-    }
-    if (target_tab)
-        pin_tab_in_sidebar(*target_tab, m_elytra_spaces->pinned_location(folder_id.value()), {});
-    else
-        Application::the().sidebar_items_changed();
-}
-
-void BrowserWindow::rename_sidebar_folder(WebView::SidebarItemId folder_id)
-{
-    auto& store = Application::sidebar_store();
-    auto folder = store.item(folder_id);
-    if (!folder.has_value())
-        return;
-    bool accepted = false;
-    auto name = QInputDialog::getText(this, "Rename Folder", "Name:", QLineEdit::Normal, qstring_from_ak_string(folder->title), &accepted).trimmed();
-    if (!accepted || name.isEmpty())
-        return;
-    store.set_title(folder_id, ak_string_from_qstring(name));
-    Application::the().sidebar_items_changed();
-}
-
-// The folder goes with everything in it. Its tabs that have loaded stay, among Today's tabs.
-void BrowserWindow::delete_sidebar_folder(WebView::SidebarItemId folder_id)
-{
-    Application::sidebar_store().remove_item(folder_id);
-    Application::the().sidebar_items_changed();
-}
-
-void BrowserWindow::toggle_sidebar_folder(WebView::SidebarItemId folder_id)
-{
-    auto& store = Application::sidebar_store();
-    auto folder = store.item(folder_id);
-    if (!folder.has_value())
-        return;
-    store.set_collapsed(folder_id, !folder->collapsed);
-    Application::the().sidebar_items_changed();
-}
-
-// NB: The sidebar's menus share one menu, which a native menu may still be showing as the next one is built.
-QMenu* BrowserWindow::reset_sidebar_menu()
-{
-    if (!m_sidebar_menu)
-        m_sidebar_menu = new QMenu(this);
-    m_sidebar_menu->clear();
-    return m_sidebar_menu;
-}
-
-void BrowserWindow::show_sidebar_folder_context_menu(WebView::SidebarItemId folder_id, QPoint global_position)
-{
-    auto* menu = reset_sidebar_menu();
-    QObject::connect(menu->addAction("&Rename Folder…"), &QAction::triggered, this, [this, folder_id] {
-        rename_sidebar_folder(folder_id);
-    });
-    QObject::connect(menu->addAction("&New Folder Inside…"), &QAction::triggered, this, [this, folder_id] {
-        create_sidebar_folder(folder_id, nullptr);
-    });
-    menu->addSeparator();
-    QObject::connect(menu->addAction("&Delete Folder"), &QAction::triggered, this, [this, folder_id] {
-        delete_sidebar_folder(folder_id);
-    });
-    execute_context_menu(*menu, global_position);
-}
-
-void BrowserWindow::show_sidebar_divider_context_menu(QPoint global_position)
-{
-    auto* menu = reset_sidebar_menu();
-    QObject::connect(menu->addAction("&New Folder…"), &QAction::triggered, this, [this] {
-        create_sidebar_folder({}, nullptr);
-    });
-    auto* clear_action = menu->addAction("&Clear Today’s Tabs");
-    clear_action->setEnabled(pinned_tab_count() < m_tabs_container->count());
-    QObject::connect(clear_action, &QAction::triggered, this, [this] {
-        clear_today_tabs();
-    });
-    execute_context_menu(*menu, global_position);
 }
 
 void BrowserWindow::register_window_with_session_store()
@@ -2416,9 +1867,9 @@ void BrowserWindow::initialize_tab_buttons(Tab* tab)
     auto index = m_tabs_container->index_of(tab);
     m_tabs_container->set_tab_icon(index, tab->tab_icon());
 
-    // A pinned tab has no close button, but for a pinned item of the Elytra layout that has loaded, which closing
-    // unloads.
-    m_tabs_container->tab_bar()->set_tab_close_button(index, tab_has_close_button(*tab) ? create_tab_close_button(*tab) : nullptr);
+    // A pinned tab has no close button.
+    // Elytra: But for a pinned item that has loaded, which closing unloads.
+    m_tabs_container->tab_bar()->set_tab_close_button(index, m_elytra_sidebar->tab_has_close_button(*tab) ? create_tab_close_button(*tab) : nullptr);
     m_tabs_container->update_tab_button_visibility();
     update_tab_audio_button(*tab);
 }
@@ -2440,18 +1891,13 @@ void BrowserWindow::update_tab_close_button(Tab& tab)
     if (index < 0)
         return;
 
-    auto* current_button = m_tabs_container->tab_bar()->tab_close_button(index);
-    if ((current_button != nullptr) == tab_has_close_button(tab))
+    // Elytra: A pinned item that has loaded has a close button. The window updates its tabs' buttons as it syncs with the
+    //         sidebar's items, so a tab that has its button keeps it.
+    auto has_close_button = m_elytra_sidebar->tab_has_close_button(tab);
+    if ((m_tabs_container->tab_bar()->tab_close_button(index) != nullptr) == has_close_button)
         return;
-    m_tabs_container->tab_bar()->set_tab_close_button(index, tab_has_close_button(tab) ? create_tab_close_button(tab) : nullptr);
+    m_tabs_container->tab_bar()->set_tab_close_button(index, has_close_button ? create_tab_close_button(tab) : nullptr);
     m_tabs_container->update_tab_button_visibility();
-}
-
-bool BrowserWindow::tab_has_close_button(Tab const& tab) const
-{
-    if (!tab.is_pinned())
-        return true;
-    return tab.is_loaded() && tab_is_pinned_item(tab) && !tab_is_favorite(tab);
 }
 
 void BrowserWindow::update_tab_button_icons()

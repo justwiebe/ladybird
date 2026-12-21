@@ -19,7 +19,6 @@
 #include <AK/kmalloc.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Settings.h>
-#include <LibWebView/SidebarStore.h>
 #include <UI/Qt/BookmarksBar.h>
 #include <UI/Qt/NotificationBar.h>
 #include <UI/Qt/PageHost.h>
@@ -67,8 +66,9 @@ class LadybirdButton;
 class TabBarButton;
 class TabCaptureIndicator;
 class ExtensionSidePanel;
-class SidebarEdgeWatcher;
-class SidebarShadow;
+// Elytra:
+class ElytraSidebarChrome;
+class ElytraSidebarSections;
 class TabWidget;
 class WindowControlsReveal;
 
@@ -79,23 +79,6 @@ static constexpr int TAB_ICON_SIZE = 16;
 struct HorizontalTabEndRoom {
     qreal left { 0 };
     qreal right { 0 };
-};
-
-// Where a tab dragged within the Elytra layout's sidebar lands: among the Favorites, among the pinned items at their
-// top level or in a folder, or among the Today tabs below the divider. The index is the tab's place there, counting the
-// dragged tab in its old place if it stays in the same location.
-struct SidebarDropTarget {
-    enum class Section : u8 {
-        Favorites,
-        Pinned,
-        Today,
-    };
-
-    bool operator==(SidebarDropTarget const&) const = default;
-
-    Section section { Section::Today };
-    Optional<WebView::SidebarItemId> parent_folder_id;
-    size_t index { 0 };
 };
 
 enum class TabLayout : u8 {
@@ -151,26 +134,14 @@ public:
     void update_drop_preview(QPoint const&);
     void hide_drop_preview();
 
-    // In the Elytra layout, the sidebar shows the Favorites as a grid of tiles, then the pinned items with their
-    // folders, then a divider with Today's tabs below it. The store gives the folders, and each tab names its item.
-    void set_sidebar_store(WebView::SidebarStore const*);
-    bool shows_sidebar_sections() const;
-    // The store or the tabs' items changed.
-    void sidebar_items_changed();
-    // Elytra: The space whose pinned items the sidebar shows, and the tab being dragged, which a space can take.
-    void set_sidebar_space_id(WebView::SidebarSpaceId);
+    // Elytra: The Elytra layout's sections of the sidebar, and the tab being dragged, which a space can take.
+    ElytraSidebarSections& elytra_sections() const { return *m_elytra_sections; }
     static Tab* dragged_tab();
 
-    Function<void(Tab&, SidebarDropTarget)> on_sidebar_tab_dropped;
-    Function<void(WebView::SidebarItemId)> on_sidebar_folder_toggled;
-    Function<void(WebView::SidebarItemId, QPoint global_position)> on_sidebar_folder_context_menu;
-    Function<void(QPoint global_position)> on_sidebar_divider_context_menu;
-    Function<void()> on_clear_today_tabs;
-    Function<void(Tab&)> on_back_to_pinned_url;
-    // Whether a pinned tab has left the site it was pinned at, so that its row offers to go back.
-    Function<bool(Tab const&)> tab_is_away_from_pinned_site;
-
 private:
+    // Elytra:
+    friend class ElytraSidebarSections;
+
     virtual QSize sizeHint() const override;
     virtual QSize minimumSizeHint() const override;
     virtual QSize tabSizeHint(int index) const override;
@@ -261,44 +232,6 @@ private:
     };
     PinnedRegion pinned_region() const;
     PinnedRegion pinned_region_for(int pinned_count) const;
-
-    // The Elytra layout's sidebar: the Favorites' tiles, which the pinned region holds, then one row for each pinned
-    // tab and folder that shows, the divider, and the Today tabs. The tops are where they are before scrolling.
-    struct SidebarRow {
-        enum class Kind : u8 {
-            Tab,
-            Folder,
-        };
-        Kind kind { Kind::Tab };
-        int tab_index { -1 };
-        WebView::SidebarItemId item_id { 0 };
-        Optional<WebView::SidebarItemId> parent_folder_id;
-        size_t depth { 0 };
-        int top { 0 };
-        bool is_collapsed { false };
-    };
-    struct SidebarSections {
-        int favorites_count { 0 };
-        int pinned_end { 0 };
-        Vector<SidebarRow> pinned_rows;
-        int divider_top { 0 };
-        int today_top { 0 };
-        int content_height { 0 };
-    };
-    SidebarSections const& sidebar_sections() const;
-    void invalidate_sidebar_sections();
-    Optional<SidebarRow const&> sidebar_row_of_tab(int index) const;
-    QRect sidebar_row_rect(SidebarRow const&) const;
-    QRect sidebar_divider_rect() const;
-    QRect sidebar_clear_button_rect() const;
-    QRect sidebar_back_button_rect(int index) const;
-    Optional<SidebarRow const&> sidebar_folder_at(QPoint) const;
-    Optional<SidebarDropTarget> sidebar_drop_target_at(QPoint, bool incoming) const;
-    void paint_sidebar_sections(QPainter&, QRect const& clip);
-    void paint_sidebar_drop_marker(QPainter&);
-    bool handle_sidebar_press(QMouseEvent*);
-    void update_sidebar_hover(QPoint);
-
     QRect vertical_tab_rect(int index, PinnedRegion const&) const;
     bool pinned_tabs_are_tiles() const;
     int vertical_bar_width() const;
@@ -331,13 +264,8 @@ private:
 
     QPointer<TabWidget> m_tab_widget;
 
-    WebView::SidebarStore const* m_sidebar_store { nullptr };
     // Elytra:
-    WebView::SidebarSpaceId m_sidebar_space_id { WebView::DEFAULT_SIDEBAR_SPACE_ID };
-    mutable Optional<SidebarSections> m_sidebar_sections;
-    Optional<SidebarDropTarget> m_sidebar_drop_target;
-    Optional<WebView::SidebarItemId> m_hovered_sidebar_folder;
-    bool m_clear_button_hovered { false };
+    ElytraSidebarSections* m_elytra_sections { nullptr };
 
     TabLayout m_tab_layout { TabLayout::Horizontal };
     WebView::HorizontalTabMinWidthPreset m_horizontal_tab_min_width_preset { WebView::HorizontalTabMinWidthPreset::Small };
@@ -469,12 +397,9 @@ public:
     void update_window_button_icons();
     void set_vertical_tabs_enabled(bool);
     void set_everything_in_sidebar(bool);
-    // In the Elytra layout, the page is an inset card, and the collapsed sidebar is hidden rather than a rail. It
-    // slides out over the page when the pointer reaches the window's edge on its side.
-    void set_sidebar_layout(WebView::SidebarLayout);
-    // Brings the Elytra layout's hidden sidebar out over the page, as for its address field to take the keyboard.
-    void reveal_hidden_sidebar();
-    bool is_elytra_layout() const;
+    // Elytra: The Elytra layout's parts of the chrome: its page card, its hidden sidebar, and its sidebar's top row and
+    //         footer.
+    ElytraSidebarChrome& elytra_chrome() const { return *m_elytra_chrome; }
     QWidget& page_column() const { return *m_page_column; }
     ExtensionSidePanel* extension_side_panel() const { return m_extension_side_panel; }
     void set_extension_side_panel(ExtensionSidePanel*);
@@ -517,17 +442,8 @@ private:
     TabLayout current_tab_layout() const;
     QWidget* tab_drag_area_widget() const;
     bool vertical_tabs_effectively_expanded() const;
-    friend class SidebarEdgeWatcher;
-    bool sidebar_is_hidden() const;
-    void sync_elytra_layout_state();
-    void set_sidebar_hidden(bool);
-    QRect sidebar_edge_trigger_rect() const;
-    void update_sidebar_edge_watcher();
-    void pointer_moved_while_sidebar_is_hidden(QPoint global_position);
-    bool sidebar_is_held_out() const;
-    void update_native_window_controls_visibility();
-    void update_sidebar_shadow();
-    void update_page_card();
+    // Elytra:
+    friend class ElytraSidebarChrome;
     bool cursor_is_over_vertical_tabs() const;
     bool vertical_tabs_are_on_right() const;
     bool window_controls_are_on_left() const;
@@ -543,9 +459,6 @@ private:
     void rebuild_layout();
     void rebuild_layout_for_horizontal_tabs();
     bool sidebar_toggle_stays_in_corner() const;
-    // Elytra:
-    bool shows_all_tabs_button() const;
-    bool elytra_toggle_starts_top_row() const;
     int sidebar_footer_reserved_height() const;
     bool bookmarks_are_in_sidebar() const;
     void place_all_tabs_and_sidebar_toggle();
@@ -643,9 +556,8 @@ private:
     QWidget* m_collapsed_sidebar_top_edge { nullptr };
     QWidget* m_vertical_tabs_resize_handle { nullptr };
     QWidget* m_vertical_tabs_content { nullptr };
-    // While the Elytra layout's sidebar is hidden, the pointer at the window's edge slides it out over the page.
-    SidebarEdgeWatcher* m_sidebar_edge_watcher { nullptr };
-    SidebarShadow* m_sidebar_shadow { nullptr };
+    // Elytra:
+    ElytraSidebarChrome* m_elytra_chrome { nullptr };
     QTimer* m_vertical_tabs_hover_expand_timer { nullptr };
     QTimer* m_vertical_tabs_hover_collapse_timer { nullptr };
     QVariantAnimation* m_vertical_tabs_hover_expand_animation { nullptr };
@@ -660,12 +572,6 @@ private:
     bool m_window_controls_visible { true };
     bool m_vertical_tabs_enabled { false };
     bool m_everything_in_sidebar { false };
-    WebView::SidebarLayout m_sidebar_layout { WebView::SidebarLayout::Classic };
-    // The Elytra layout's sidebar is open, and docked beside the page unless it is hidden. Then, it slides out over the
-    // page as the hover expansion of the other layouts' rail.
-    bool m_elytra_layout_is_active { false };
-    bool m_sidebar_hidden { false };
-    bool m_native_window_controls_hidden { false };
     bool m_vertical_tabs_expanded { true };
     bool m_vertical_tabs_toggle_shows_expanded { true };
     bool m_vertical_tabs_expand_on_hover { false };

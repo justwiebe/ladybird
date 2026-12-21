@@ -1022,6 +1022,7 @@ void reapply_appkit_window_control_offsets(QWidget& widget)
     [observer applyWindowControlOffsets];
 }
 
+// Elytra:
 void set_appkit_window_controls_hidden(QWidget& widget, bool hidden)
 {
     auto* window = appkit_window_for(widget);

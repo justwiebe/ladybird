@@ -69,6 +69,8 @@
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/CompositorLayersWindow.h>
 #include <UI/Qt/DownloadsPage.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/EventLoopImplementationQt.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/ExternalURLHandler.h>
@@ -1448,20 +1450,11 @@ void Application::create_session_store(ByteString const& data_directory, bool pe
         auto session_database = TRY(Database::Database::create(data_directory, "Sessions"sv, { .foreign_keys = Database::Database::ForeignKeys::Yes }));
         if (TRY(SessionStore::migrate_schema(session_database)) != Database::MigrationOutcome::Success)
             return Error::from_string_literal("Sessions database was created by a newer Ladybird version");
-
-        // The Elytra layout's Favorites and pinned items live beside the session, whose tabs show them.
-        auto sidebar_store = [&]() -> ErrorOr<NonnullOwnPtr<WebView::SidebarStore>> {
-            if (TRY(WebView::SidebarStore::migrate_schema(session_database)) != Database::MigrationOutcome::Success)
-                return Error::from_string_literal("Sidebar items were saved by a newer Ladybird version");
-            return WebView::SidebarStore::create(session_database);
-        }();
-        if (sidebar_store.is_error())
-            dbgln("The sidebar's pinned items will not be persisted this session: {}", sidebar_store.error());
-        else
-            m_sidebar_store = sidebar_store.release_value();
-
+        // Elytra: The Elytra layout's Favorites and pinned items live beside the session, whose tabs show them.
+        m_sidebar_store = create_elytra_sidebar_store(session_database, migrate_elytra_sidebar_schema(session_database));
         return SessionStore::create(session_database, launch_restore_policy());
     }();
+    // Elytra:
     if (!m_sidebar_store)
         m_sidebar_store = WebView::SidebarStore::create_memory_only();
     if (session_store.is_error()) {
@@ -1550,14 +1543,6 @@ Function<void()> Application::fetch_remote_suggestions(WebView::SearchEngine con
         if (auto* hub = HubConnection::the_if_connected())
             hub->stop_request(request_id);
     };
-}
-
-void Application::sidebar_items_changed()
-{
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        if (auto* window = as_if<BrowserWindow>(widget))
-            window->sync_with_sidebar_store();
-    }
 }
 
 WebView::FaviconStore& Application::favicon_store(WebView::IsPrivate is_private)

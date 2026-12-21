@@ -53,7 +53,6 @@ public:
 
     QAction* toggle_bookmark_bar_action() { return m_toggle_bookmark_bar_action; }
     void update_toggle_bookmark_action();
-    void update_toggle_bookmark_shortcut();
     void open_in_new_tab(String const& bookmark_id, Web::HTML::ActivateTab, WebContentView* source_view = nullptr);
 
 private:

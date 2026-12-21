@@ -21,6 +21,10 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSidebarChrome.h>
+#include <UI/Qt/Elytra/ElytraSidebarSections.h>
+#include <UI/Qt/Elytra/ElytraTabBarMetrics.h>
 #include <UI/Qt/ExtensionSidePanel.h>
 #if defined(USE_DIRECTX)
 #    include <UI/Qt/FloatingSurfaceLayer.h>
@@ -129,24 +133,12 @@ static constexpr int PINNED_TAB_COLUMNS = 4;
 static constexpr int HORIZONTAL_PINNED_TAB_WIDTH = 44;
 // The line between the sidebar's pinned tiles and its other tabs, with the room around it.
 static constexpr int PINNED_TABS_SEPARATOR_HEIGHT = 16;
-// The Elytra layout's sidebar indents the contents of a folder by this much for each level, and its divider is a row of
-// this height, which holds the Clear button.
-static constexpr int SIDEBAR_FOLDER_INDENT = 14;
-static constexpr int SIDEBAR_DIVIDER_HEIGHT = 24;
-static constexpr int SIDEBAR_CHEVRON_SIZE = 12;
 // Rows in the sidebar are 30 px, a point apart.
 static constexpr int VERTICAL_TAB_HEIGHT = 31;
 static constexpr qreal VERTICAL_TAB_RADIUS = 6;
 static constexpr qreal COLLAPSED_VERTICAL_TAB_RADIUS = 7;
 static constexpr int VERTICAL_TABS_COLLAPSED_WIDTH = browser_chrome_layout_policy().collapsed_sidebar_width;
 static constexpr int VERTICAL_TABS_DEFAULT_EXPANDED_WIDTH = browser_chrome_layout_policy().expanded_sidebar_width;
-// In the Elytra layout, the page is a card inset this far into the chrome around it, with corners as round as other
-// cards.
-static constexpr int PAGE_CARD_MARGIN = 8;
-static constexpr qreal PAGE_CARD_RADIUS = 8;
-// The hidden sidebar of the Elytra layout slides out when the pointer comes this close to the window's edge on its
-// side.
-static constexpr int SIDEBAR_EDGE_TRIGGER_WIDTH = 6;
 static constexpr int VERTICAL_TABS_MIN_EXPANDED_WIDTH = 190;
 static constexpr int VERTICAL_TABS_MAX_EXPANDED_WIDTH = 400;
 static constexpr int VERTICAL_TABS_RESIZE_HIT_AREA_WIDTH = 5;
@@ -239,8 +231,6 @@ static constexpr int LADYBIRD_BUTTONS_TRAILING_GAP = 24;
 //     header and the toolbar.
 static constexpr int SIDEBAR_TOGGLE_MINIMUM_GAP = 2;
 static constexpr int SIDEBAR_TOGGLE_PAGE_SIDE_MARGIN = 5;
-// Elytra: The room in the sidebar's toggle around its icon, which the top row leaves out of its gaps.
-static constexpr int ELYTRA_SIDEBAR_TOGGLE_ICON_PADDING = (VERTICAL_TABS_TOGGLE_BUTTON_SIZE - 16) / 2;
 static constexpr qreal HORIZONTAL_TAB_SEPARATOR_WIDTH = 1;
 static constexpr qreal HORIZONTAL_TAB_SEPARATOR_HEIGHT = 16;
 static constexpr int TAB_CONTENT_HORIZONTAL_INSET = 8;
@@ -863,16 +853,14 @@ TabBar::TabBar(TabWidget* tab_widget)
     , m_tab_widget(tab_widget)
     , m_wheel_scroll_animation(new WheelScrollAnimation(*this))
 {
+    // Elytra:
+    m_elytra_sections = new ElytraSidebarSections(*this);
     setMouseTracking(true);
     setAcceptDrops(true);
     setFocusPolicy(Qt::NoFocus);
     setIconSize({ 16, 16 });
     setMinimumHeight(HORIZONTAL_TAB_HEIGHT);
     recreate_icons();
-
-    QObject::connect(this, &QTabBar::tabMoved, this, [this] {
-        invalidate_sidebar_sections();
-    });
 
     m_tab_width_unlock_timer = new QTimer(this);
     m_tab_width_unlock_timer->setSingleShot(true);
@@ -1021,7 +1009,6 @@ void TabBar::set_tab_layout(TabLayout tab_layout)
     m_tab_layout = tab_layout;
     m_scroll_offset = 0;
     m_locked_tab_width = {};
-    invalidate_sidebar_sections();
 
     if (m_tab_layout == TabLayout::Horizontal) {
         setShape(QTabBar::RoundedNorth);
@@ -1093,8 +1080,8 @@ void TabBar::refresh_tab_layout()
     if (m_tab_widget && m_tab_widget->tab_updates_deferred())
         return;
 
-    invalidate_sidebar_sections();
-
+    // Elytra:
+    m_elytra_sections->invalidate();
     // NB: Qt lays the tabs out only as the bar resizes, but their size can change while the bar's does not, such as when
     //     the sidebar collapses to the width its tab bar had in the open layout.
     QResizeEvent resize_event(size(), size());
@@ -1246,7 +1233,6 @@ int TabBar::horizontal_tab_min_width_from_preset(int available_width) const
 
 void TabBar::resizeEvent(QResizeEvent* event)
 {
-    invalidate_sidebar_sections();
     QTabBar::resizeEvent(event);
     set_scroll_offset(m_scroll_offset);
     ensure_tab_visible(currentIndex());
@@ -1256,7 +1242,8 @@ void TabBar::resizeEvent(QResizeEvent* event)
 // A tab moved between windows takes its microphone and camera indicators with it.
 void TabBar::tabInserted(int index)
 {
-    invalidate_sidebar_sections();
+    // Elytra:
+    m_elytra_sections->invalidate();
     QTabBar::tabInserted(index);
     update_capture_indicators();
     if (m_tab_widget)
@@ -1265,7 +1252,8 @@ void TabBar::tabInserted(int index)
 
 void TabBar::tabRemoved(int index)
 {
-    invalidate_sidebar_sections();
+    // Elytra:
+    m_elytra_sections->invalidate();
     QTabBar::tabRemoved(index);
     update_capture_indicators();
     if (m_tab_widget)
@@ -1274,7 +1262,8 @@ void TabBar::tabRemoved(int index)
 
 void TabBar::tabLayoutChange()
 {
-    invalidate_sidebar_sections();
+    // Elytra:
+    m_elytra_sections->invalidate();
     QTabBar::tabLayoutChange();
     if (m_tab_widget && m_tab_widget->tab_updates_deferred())
         return;
@@ -1304,8 +1293,9 @@ Optional<ToolTipContent> TabBar::tooltip_at(QPoint position) const
 
     auto* tab = m_tab_widget ? m_tab_widget->tab(hovered_tab) : nullptr;
 
-    if (auto back_button = sidebar_back_button_rect(hovered_tab); !back_button.isEmpty() && back_button.contains(position))
-        return ToolTipContent { .text = QStringLiteral("Back to Pinned URL"), .rect = back_button };
+    // Elytra:
+    if (auto tooltip = m_elytra_sections->tooltip_at(hovered_tab, position); tooltip.has_value())
+        return tooltip;
 
     // A title too long for its tab shows in full, with the site, in a tooltip.
     if (tab && m_tabs_with_cut_titles.contains(tab)) {
@@ -1724,8 +1714,9 @@ void TabBar::paintEvent(QPaintEvent*)
         if (m_scroll_offset < max_scroll_offset())
             paint_fade(width() - HORIZONTAL_TAB_STRIP_FADE_WIDTH, true);
     }
-    if (shows_sidebar_sections()) {
-        paint_sidebar_sections(painter, unpinned_clip);
+    // Elytra:
+    if (m_elytra_sections->is_shown()) {
+        m_elytra_sections->paint(painter, unpinned_clip);
     } else if (is_vertical && (region.count > 0 || pinned_region_growth > 0)) {
         auto room_top = VERTICAL_TAB_BAR_END_ROOM + region.height + pinned_region_growth - PINNED_TABS_SEPARATOR_HEIGHT - TAB_CARD_SHAPE_BOTTOM_INSET - (region.scrolls ? m_scroll_offset : 0);
         QRect tabs_rect { vertical_tabs_left(), 0, vertical_bar_width(), VERTICAL_TAB_HEIGHT };
@@ -1740,18 +1731,9 @@ void TabBar::contextMenuEvent(QContextMenuEvent* event)
     if (!m_tab_widget)
         return;
 
-    if (shows_sidebar_sections()) {
-        if (auto folder = sidebar_folder_at(event->pos()); folder.has_value()) {
-            if (on_sidebar_folder_context_menu)
-                on_sidebar_folder_context_menu(folder->item_id, event->globalPos());
-            return;
-        }
-        if (sidebar_divider_rect().contains(event->pos())) {
-            if (on_sidebar_divider_context_menu)
-                on_sidebar_divider_context_menu(event->globalPos());
-            return;
-        }
-    }
+    // Elytra:
+    if (m_elytra_sections->handle_context_menu(*event))
+        return;
 
     auto tab_index = tab_index_at(event->pos());
     if (tab_index < 0) {
@@ -1841,10 +1823,9 @@ bool TabBar::eventFilter(QObject* watched, QEvent* event)
 void TabBar::mousePressEvent(QMouseEvent* event)
 {
     m_wheel_scroll_animation->stop();
-    if (shows_sidebar_sections() && event->button() == Qt::LeftButton && handle_sidebar_press(event)) {
-        event->accept();
+    // Elytra:
+    if (m_elytra_sections->handle_press(*event))
         return;
-    }
     auto pressed_tab = tab_index_at(event->pos());
     m_pressed_tab = (m_tab_widget && pressed_tab >= 0) ? m_tab_widget->tab(pressed_tab) : nullptr;
 
@@ -1877,8 +1858,8 @@ void TabBar::mouseMoveEvent(QMouseEvent* event)
     }
 
     set_hovered_tab_index(tab_index_at(event->pos()));
-    if (shows_sidebar_sections())
-        update_sidebar_hover(event->pos());
+    // Elytra:
+    m_elytra_sections->update_hover(event->pos());
 
     if (count() == 0) {
         if (tab_layout() == TabLayout::Horizontal)
@@ -1915,22 +1896,16 @@ void TabBar::leaveEvent(QEvent* event)
         m_tab_width_unlock_timer->start();
 
     set_hovered_tab_index(-1);
-    update_sidebar_hover({ -1, -1 });
+    // Elytra:
+    m_elytra_sections->update_hover({ -1, -1 });
     QTabBar::leaveEvent(event);
 }
 
 void TabBar::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (m_strip_drag_card && event->button() == Qt::LeftButton && shows_sidebar_sections()) {
-        QPointer<Tab> dragged_tab = s_active_tab_dragged_tab;
-        auto target = sidebar_drop_target_at(event->pos(), false);
-        end_strip_drag();
-        clear_drop_preview();
-        if (dragged_tab && target.has_value() && on_sidebar_tab_dropped)
-            on_sidebar_tab_dropped(*dragged_tab, *target);
-        event->accept();
+    // Elytra:
+    if (m_elytra_sections->handle_drop(*event))
         return;
-    }
 
     if (m_strip_drag_card && event->button() == Qt::LeftButton) {
         auto dragged_tab = s_active_tab_dragged_tab;
@@ -2092,12 +2067,9 @@ int TabBar::drop_slot_at(QPoint const& position) const
     if (count() == 0)
         return 0;
 
-    // A tab dragged in from another window joins Today's tabs.
-    if (shows_sidebar_sections()) {
-        auto const& sections = sidebar_sections();
-        auto target = sidebar_drop_target_at(position, true);
-        return sections.pinned_end + static_cast<int>(target.has_value() ? target->index : 0);
-    }
+    // Elytra:
+    if (auto slot = m_elytra_sections->drop_slot_at(position); slot.has_value())
+        return *slot;
 
     // A drag never moves a tab across the boundary between the pinned and unpinned tabs, so only the dragged tab's own
     // group has slots for it. Of those, the slot is the one whose place is nearest.
@@ -2145,24 +2117,16 @@ int TabBar::drop_index_at(QPoint const& position) const
 
 void TabBar::update_drop_preview(QPoint const& position)
 {
-    // The Elytra layout's sidebar marks where the tab lands, rather than moving the other tabs aside.
-    if (shows_sidebar_sections()) {
-        auto target = sidebar_drop_target_at(position, !dragged_tab_index().has_value());
-        if (target != m_sidebar_drop_target) {
-            m_sidebar_drop_target = target;
-            update();
-        }
+    // Elytra:
+    if (m_elytra_sections->update_drop_preview(position))
         return;
-    }
     set_drop_slot(drop_slot_at(position));
 }
 
 void TabBar::hide_drop_preview()
 {
-    if (m_sidebar_drop_target.has_value()) {
-        m_sidebar_drop_target = {};
-        update();
-    }
+    // Elytra:
+    m_elytra_sections->hide_drop_marker();
     set_drop_slot({});
 }
 
@@ -2183,7 +2147,8 @@ void TabBar::set_drop_slot(Optional<int> slot)
 
 void TabBar::clear_drop_preview()
 {
-    m_sidebar_drop_target = {};
+    // Elytra:
+    m_elytra_sections->forget_drop_target();
     m_drop_preview_animation->stop();
     auto strip_had_grown = current_strip_growth() != 0;
     m_drop_slot = {};
@@ -2420,7 +2385,8 @@ void TabBar::did_replace_tab(Tab const& old_tab, Tab& new_tab)
     move_entry(m_layout_animation_start_end_rooms);
     if (m_opening_tabs.remove(&old_tab))
         m_opening_tabs.set(&new_tab);
-    invalidate_sidebar_sections();
+    // Elytra:
+    m_elytra_sections->invalidate();
 
     // The old tab's indicators go with it, which no removal or insertion of a tab reports here.
     update_capture_indicators();
@@ -2737,8 +2703,8 @@ void TabBar::update_strip_drag(QPoint position)
         return;
     }
 
-    // A Favorite or pinned item lives in every window's sidebar, so it stays in this one.
-    auto stays_in_sidebar = shows_sidebar_sections() && dragged_tab->sidebar_item_id().has_value();
+    // Elytra:
+    auto stays_in_sidebar = m_elytra_sections->keeps_dragged_tab(*dragged_tab);
     if (!stays_in_sidebar && !m_tab_widget->tab_drop_area_contains(*this, position)) {
         auto card = m_tab_drag_pixmap;
         end_strip_drag();
@@ -2754,7 +2720,8 @@ void TabBar::update_strip_drag(QPoint position)
     auto card_position = position - m_position_in_selected_tab_while_dragging + m_tab_drag_card_offset;
     if (tab_layout() == TabLayout::Horizontal)
         card_position.setY(card_rect.top());
-    else if (!shows_sidebar_sections() && (!dragged_tab->is_pinned() || !pinned_tabs_are_tiles()))
+    // Elytra:
+    else if (!m_elytra_sections->is_shown() && (!dragged_tab->is_pinned() || !pinned_tabs_are_tiles()))
         card_position.setX(card_rect.left());
     m_strip_drag_card->move(mapTo(window(), card_position) - QPoint(TAB_DRAG_IMAGE_MARGIN, TAB_DRAG_IMAGE_MARGIN));
     update_drop_preview(position);
@@ -3020,9 +2987,9 @@ int TabBar::vertical_tabs_left() const
 
 TabBar::PinnedRegion TabBar::pinned_region() const
 {
-    // In the Elytra layout's sidebar, only the Favorites are tiles. The other pinned tabs are rows below them.
-    if (shows_sidebar_sections())
-        return pinned_region_for(sidebar_sections().favorites_count);
+    // Elytra:
+    if (auto favorites_count = m_elytra_sections->favorites_count(); favorites_count.has_value())
+        return pinned_region_for(*favorites_count);
     return pinned_region_for(pinned_tab_count());
 }
 
@@ -3095,16 +3062,9 @@ QRect TabBar::vertical_tab_rect(int index, PinnedRegion const& region) const
         return { mix(tile.left(), row_in_column.left()), mix(tile.top(), row_in_column.top()), mix(tile.width(), row_in_column.width()), VERTICAL_TAB_HEIGHT };
     }
 
-    if (shows_sidebar_sections()) {
-        auto const& sections = sidebar_sections();
-        // A tab in a collapsed folder has no place.
-        if (index < sections.pinned_end) {
-            auto row = sidebar_row_of_tab(index);
-            return row.has_value() ? sidebar_row_rect(*row) : QRect {};
-        }
-        auto rows_top = VERTICAL_TAB_BAR_END_ROOM + region.height;
-        return { vertical_tabs_left(), rows_top + sections.today_top + ((index - sections.pinned_end) * VERTICAL_TAB_HEIGHT) - m_scroll_offset, vertical_bar_width(), VERTICAL_TAB_HEIGHT };
-    }
+    // Elytra:
+    if (auto rect = m_elytra_sections->tab_rect(index, region); rect.has_value())
+        return *rect;
 
     auto unpinned_index = index - region.count;
     return { vertical_tabs_left(), VERTICAL_TAB_BAR_END_ROOM + region.height + (unpinned_index * VERTICAL_TAB_HEIGHT) - m_scroll_offset, vertical_bar_width(), VERTICAL_TAB_HEIGHT };
@@ -3157,13 +3117,9 @@ int TabBar::tab_index_at(QPoint const& position) const
         return index < region.count ? index : -1;
     }
 
-    if (shows_sidebar_sections()) {
-        for (int index = region.count; index < count(); ++index) {
-            if (visual_tab_rect(index).contains(position))
-                return index;
-        }
-        return -1;
-    }
+    // Elytra:
+    if (auto index = m_elytra_sections->tab_index_at(position, region); index.has_value())
+        return *index;
 
     auto index = region.count + ((y - region.height + m_scroll_offset) / VERTICAL_TAB_HEIGHT);
     if (index >= count())
@@ -3178,473 +3134,16 @@ int TabBar::tab_index_at(QPoint const& position) const
 QSize TabBar::vertical_size_hint(int tab_count) const
 {
     auto region = pinned_region();
-    if (shows_sidebar_sections())
-        return { vertical_tab_width(m_available_width, tab_layout()), VERTICAL_TAB_BAR_END_ROOM + region.height + sidebar_sections().content_height + VERTICAL_TAB_BAR_END_ROOM };
+    // Elytra:
+    if (auto content_height = m_elytra_sections->content_height(); content_height.has_value())
+        return { vertical_tab_width(m_available_width, tab_layout()), (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + *content_height };
     return { vertical_tab_width(m_available_width, tab_layout()), (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + (max(0, tab_count - region.count) * VERTICAL_TAB_HEIGHT) };
-}
-
-void TabBar::set_sidebar_store(WebView::SidebarStore const* store)
-{
-    if (m_sidebar_store == store)
-        return;
-    m_sidebar_store = store;
-    sidebar_items_changed();
-}
-
-bool TabBar::shows_sidebar_sections() const
-{
-    return m_sidebar_store && m_tab_widget && m_tab_widget->is_elytra_layout() && tab_layout() == TabLayout::VerticalExpanded;
-}
-
-// Elytra:
-void TabBar::set_sidebar_space_id(WebView::SidebarSpaceId space_id)
-{
-    if (m_sidebar_space_id == space_id)
-        return;
-    m_sidebar_space_id = space_id;
-    sidebar_items_changed();
 }
 
 // Elytra:
 Tab* TabBar::dragged_tab()
 {
     return s_active_tab_dragged_tab;
-}
-
-void TabBar::sidebar_items_changed()
-{
-    invalidate_sidebar_sections();
-    refresh_tab_layout();
-}
-
-void TabBar::invalidate_sidebar_sections()
-{
-    m_sidebar_sections = {};
-}
-
-// The Favorites lead the strip, then the other pinned tabs, in the order the store gives them, as the window keeps them.
-// Rows take their places from the store's tree, which also gives the folders their rows.
-TabBar::SidebarSections const& TabBar::sidebar_sections() const
-{
-    if (m_sidebar_sections.has_value())
-        return *m_sidebar_sections;
-
-    SidebarSections sections;
-    sections.pinned_end = pinned_tab_count();
-
-    auto item_of_tab = [&](int index) -> Optional<WebView::SidebarItem const&> {
-        auto* tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
-        if (!tab || !tab->sidebar_item_id().has_value() || !m_sidebar_store)
-            return {};
-        return m_sidebar_store->item(*tab->sidebar_item_id());
-    };
-
-    while (sections.favorites_count < sections.pinned_end) {
-        auto item = item_of_tab(sections.favorites_count);
-        if (!item.has_value() || !item->is_favorite())
-            break;
-        ++sections.favorites_count;
-    }
-
-    HashMap<WebView::SidebarItemId, int> tab_of_item;
-    for (int index = sections.favorites_count; index < sections.pinned_end; ++index) {
-        if (auto item = item_of_tab(index); item.has_value())
-            tab_of_item.set(item->id, index);
-    }
-
-    int top = 0;
-    HashTable<int> tabs_with_rows;
-    HashTable<int> tabs_in_collapsed_folders;
-    if (m_sidebar_store) {
-        auto visible_rows = m_sidebar_store->rows(WebView::SidebarLocation::pinned({}, m_sidebar_space_id), WebView::SidebarStore::IncludeCollapsed::No);
-        HashTable<WebView::SidebarItemId> visible_items;
-        for (auto const& row : visible_rows)
-            visible_items.set(row.id);
-        for (auto const& row : m_sidebar_store->rows(WebView::SidebarLocation::pinned({}, m_sidebar_space_id))) {
-            if (visible_items.contains(row.id))
-                continue;
-            if (auto index = tab_of_item.get(row.id); index.has_value())
-                tabs_in_collapsed_folders.set(*index);
-        }
-
-        for (auto const& row : visible_rows) {
-            auto const& item = *m_sidebar_store->item(row.id);
-            SidebarRow sidebar_row {
-                .kind = item.is_folder() ? SidebarRow::Kind::Folder : SidebarRow::Kind::Tab,
-                .tab_index = -1,
-                .item_id = item.id,
-                .parent_folder_id = item.parent_folder_id,
-                .depth = row.depth,
-                .top = top,
-                .is_collapsed = item.collapsed,
-            };
-            if (item.is_tab()) {
-                auto index = tab_of_item.get(item.id);
-                if (!index.has_value())
-                    continue;
-                sidebar_row.tab_index = *index;
-                tabs_with_rows.set(*index);
-            }
-            sections.pinned_rows.append(sidebar_row);
-            top += VERTICAL_TAB_HEIGHT;
-        }
-    }
-
-    // A pinned tab that the store doesn't know of yet still has a row, at the end.
-    for (int index = sections.favorites_count; index < sections.pinned_end; ++index) {
-        if (tabs_with_rows.contains(index) || tabs_in_collapsed_folders.contains(index))
-            continue;
-        sections.pinned_rows.append({ .kind = SidebarRow::Kind::Tab, .tab_index = index, .item_id = 0, .parent_folder_id = {}, .depth = 0, .top = top, .is_collapsed = false });
-        top += VERTICAL_TAB_HEIGHT;
-    }
-
-    sections.divider_top = top;
-    top += SIDEBAR_DIVIDER_HEIGHT;
-    sections.today_top = top;
-    top += (count() - sections.pinned_end) * VERTICAL_TAB_HEIGHT;
-    sections.content_height = top;
-
-    m_sidebar_sections = AK::move(sections);
-    return *m_sidebar_sections;
-}
-
-Optional<TabBar::SidebarRow const&> TabBar::sidebar_row_of_tab(int index) const
-{
-    for (auto const& row : sidebar_sections().pinned_rows) {
-        if (row.kind == SidebarRow::Kind::Tab && row.tab_index == index)
-            return row;
-    }
-    return {};
-}
-
-QRect TabBar::sidebar_row_rect(SidebarRow const& row) const
-{
-    auto rows_top = VERTICAL_TAB_BAR_END_ROOM + pinned_region().height;
-    auto indent = static_cast<int>(row.depth) * SIDEBAR_FOLDER_INDENT;
-    return { vertical_tabs_left() + indent, rows_top + row.top - m_scroll_offset, vertical_bar_width() - indent, VERTICAL_TAB_HEIGHT };
-}
-
-QRect TabBar::sidebar_divider_rect() const
-{
-    auto rows_top = VERTICAL_TAB_BAR_END_ROOM + pinned_region().height;
-    return { vertical_tabs_left(), rows_top + sidebar_sections().divider_top - m_scroll_offset, vertical_bar_width(), SIDEBAR_DIVIDER_HEIGHT };
-}
-
-// The Clear button sits at the divider's end, while there are tabs for it to close.
-QRect TabBar::sidebar_clear_button_rect() const
-{
-    auto const& sections = sidebar_sections();
-    if (count() == sections.pinned_end)
-        return {};
-    auto divider = tab_card_shape_rect(sidebar_divider_rect());
-    auto text_width = QFontMetrics(ChromeStyle::chrome_title_font()).horizontalAdvance(QStringLiteral("Clear"));
-    auto width = text_width + (2 * TAB_CONTENT_HORIZONTAL_INSET);
-    return { divider.right() + 1 - width, divider.top(), width, divider.height() };
-}
-
-// A pinned tab that left the site it was pinned at shows a back arrow in its favicon's place while it is hovered.
-QRect TabBar::sidebar_back_button_rect(int index) const
-{
-    if (!shows_sidebar_sections() || index < sidebar_sections().favorites_count || index >= sidebar_sections().pinned_end)
-        return {};
-    auto* tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
-    if (!tab || !tab_is_away_from_pinned_site || !tab_is_away_from_pinned_site(*tab))
-        return {};
-    auto tab_rect = visual_tab_rect(index);
-    if (tab_rect.isEmpty())
-        return {};
-    auto shape_rect = tab_card_shape_rect(tab_rect);
-    auto icon_left = shape_rect.left() + VERTICAL_TAB_CONTENT_LEADING_INSET;
-    QRect icon_rect { icon_left, shape_rect.top() + ((shape_rect.height() - TAB_ICON_SIZE) / 2), TAB_ICON_SIZE, TAB_ICON_SIZE };
-    return icon_rect.adjusted(-3, -3, 3, 3);
-}
-
-Optional<TabBar::SidebarRow const&> TabBar::sidebar_folder_at(QPoint position) const
-{
-    if (!shows_sidebar_sections())
-        return {};
-    // NB: Rows that scrolled under the Favorites' tiles are out of reach.
-    auto region = pinned_region();
-    if (!region.scrolls && position.y() < VERTICAL_TAB_BAR_END_ROOM + region.height)
-        return {};
-    for (auto const& row : sidebar_sections().pinned_rows) {
-        if (row.kind == SidebarRow::Kind::Folder && sidebar_row_rect(row).contains(position))
-            return row;
-    }
-    return {};
-}
-
-Optional<SidebarDropTarget> TabBar::sidebar_drop_target_at(QPoint position, bool incoming) const
-{
-    if (!shows_sidebar_sections())
-        return {};
-
-    auto const& sections = sidebar_sections();
-    auto region = pinned_region();
-    auto y = position.y();
-
-    // Over the Favorites' tiles, the tab goes before the nearest one, or after the last.
-    if (!incoming && region.count > 0) {
-        auto grid_top = VERTICAL_TAB_BAR_END_ROOM - (region.scrolls ? m_scroll_offset : 0);
-        if (y < grid_top + region.height - (PINNED_TABS_SEPARATOR_HEIGHT / 2)) {
-            size_t best_slot = 0;
-            auto best_distance = NumericLimits<int>::max();
-            for (int slot = 0; slot <= region.count; ++slot) {
-                auto tile = vertical_tab_rect(min(slot, region.count - 1), region);
-                QPoint anchor { slot < region.count ? tile.left() : tile.right() + 1, tile.center().y() };
-                if (auto distance = (anchor - position).manhattanLength(); distance < best_distance) {
-                    best_distance = distance;
-                    best_slot = static_cast<size_t>(slot);
-                }
-            }
-            return SidebarDropTarget { .section = SidebarDropTarget::Section::Favorites, .parent_folder_id = {}, .index = best_slot };
-        }
-    }
-
-    auto sibling_index = [&](SidebarRow const& row) -> size_t {
-        if (!m_sidebar_store || row.item_id == 0)
-            return m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned({}, m_sidebar_space_id)).size() : 0;
-        auto siblings = m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.parent_folder_id, m_sidebar_space_id));
-        return siblings.find_first_index(row.item_id).value_or(siblings.size());
-    };
-
-    if (!incoming) {
-        for (auto const& row : sections.pinned_rows) {
-            auto rect = sidebar_row_rect(row);
-            if (y < rect.top() || y > rect.bottom())
-                continue;
-            auto offset = y - rect.top();
-            if (row.kind == SidebarRow::Kind::Folder) {
-                if (offset < VERTICAL_TAB_HEIGHT / 4)
-                    return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = sibling_index(row) };
-                if (offset >= (3 * VERTICAL_TAB_HEIGHT) / 4) {
-                    // Below a collapsed folder is after it. Below an open one is at the start of its contents.
-                    if (row.is_collapsed)
-                        return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = sibling_index(row) + 1 };
-                    return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.item_id, .index = 0 };
-                }
-                auto contents = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned(row.item_id, m_sidebar_space_id)).size() : 0;
-                return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.item_id, .index = contents };
-            }
-            auto index = sibling_index(row) + (offset < VERTICAL_TAB_HEIGHT / 2 ? 0 : 1);
-            return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = row.parent_folder_id, .index = index };
-        }
-
-        // Above the middle of the divider, the tab is pinned at the end of the pinned items.
-        if (y < sidebar_divider_rect().center().y()) {
-            auto top_level = m_sidebar_store ? m_sidebar_store->children_of(WebView::SidebarLocation::pinned({}, m_sidebar_space_id)).size() : 0;
-            return SidebarDropTarget { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = {}, .index = top_level };
-        }
-    }
-
-    auto today_count = count() - sections.pinned_end;
-    auto today_top = sidebar_divider_rect().bottom() + 1;
-    auto slot = clamp((y - today_top + (VERTICAL_TAB_HEIGHT / 2)) / VERTICAL_TAB_HEIGHT, 0, today_count);
-    return SidebarDropTarget { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = static_cast<size_t>(slot) };
-}
-
-// Folders, the divider and its Clear button, the back arrow of a pinned tab off its site, and where a dragged tab lands.
-void TabBar::paint_sidebar_sections(QPainter& painter, QRect const& clip)
-{
-    auto const& sections = sidebar_sections();
-    auto const& palette = Theme::chrome_palette(*this);
-    auto const& chrome = Theme::chrome(*this);
-    auto text_color = ChromeStyle::window_activity(*this) == ChromeStyle::WindowActivity::Inactive ? chrome.muted : chrome.text;
-    auto title_font = ChromeStyle::chrome_title_font();
-    auto title_opacity = m_tab_widget ? m_tab_widget->vertical_tab_title_opacity() : 1.0;
-
-    painter.save();
-    painter.setClipRect(clip);
-    painter.setFont(title_font);
-
-    for (auto const& row : sections.pinned_rows) {
-        if (row.kind != SidebarRow::Kind::Folder || !m_sidebar_store)
-            continue;
-        auto rect = sidebar_row_rect(row);
-        if (rect.bottom() < 0 || rect.top() > height())
-            continue;
-        auto item = m_sidebar_store->item(row.item_id);
-        if (!item.has_value())
-            continue;
-
-        auto shape_rect = tab_card_shape_rect(QRectF(rect));
-        auto is_drop_folder = m_sidebar_drop_target.has_value() && m_sidebar_drop_target->section == SidebarDropTarget::Section::Pinned && m_sidebar_drop_target->parent_folder_id == row.item_id;
-        if (m_hovered_sidebar_folder == row.item_id || is_drop_folder) {
-            QPainterPath path;
-            path.addRoundedRect(shape_rect, VERTICAL_TAB_RADIUS, VERTICAL_TAB_RADIUS);
-            painter.fillPath(path, vertical_tab_hover_surface(palette, 1.0));
-        }
-
-        auto contents = shape_rect.toAlignedRect().adjusted(VERTICAL_TAB_CONTENT_LEADING_INSET, 0, -TAB_CONTENT_HORIZONTAL_INSET, 0);
-        QRect icon_rect { contents.left(), contents.top() + ((contents.height() - TAB_ICON_SIZE) / 2), TAB_ICON_SIZE, TAB_ICON_SIZE };
-        create_chrome_icon(ChromeIcon::Folder, palette).paint(&painter, icon_rect);
-
-        // The chevron at the row's end points down while the folder is open, and toward the folder's contents' side
-        // otherwise.
-        QRectF chevron_rect { static_cast<qreal>(contents.right() + 1 - SIDEBAR_CHEVRON_SIZE), contents.top() + ((contents.height() - SIDEBAR_CHEVRON_SIZE) / 2.0), static_cast<qreal>(SIDEBAR_CHEVRON_SIZE), static_cast<qreal>(SIDEBAR_CHEVRON_SIZE) };
-        painter.save();
-        painter.translate(chevron_rect.center());
-        if (row.is_collapsed)
-            painter.rotate(-90);
-        painter.translate(-chevron_rect.center());
-        painter.setOpacity(0.7);
-        create_chrome_icon(ChromeIcon::ChevronDown, palette, ChromeStyle::WindowActivity::Active, SIDEBAR_CHEVRON_SIZE).paint(&painter, chevron_rect.toAlignedRect());
-        painter.restore();
-
-        QRect title_rect { icon_rect.right() + 1 + HORIZONTAL_TAB_CONTENT_GAP, contents.top(), static_cast<int>(chevron_rect.left()) - TAB_CONTENT_BUTTON_GAP - (icon_rect.right() + 1 + HORIZONTAL_TAB_CONTENT_GAP), contents.height() };
-        painter.save();
-        painter.setOpacity(title_opacity);
-        painter.setPen(text_color);
-        auto title = QFontMetrics(title_font).elidedText(qstring_from_ak_string(item->title), Qt::ElideRight, title_rect.width());
-        painter.drawText(title_rect, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, title);
-        painter.restore();
-    }
-
-    // The divider parts the pinned items from Today's tabs, and makes room for the Clear button at its end.
-    auto divider = tab_card_shape_rect(sidebar_divider_rect());
-    auto clear_button = sidebar_clear_button_rect();
-    auto line_right = clear_button.isEmpty() ? divider.right() - PINNED_TABS_SEPARATOR_INSET : clear_button.left() - TAB_CONTENT_BUTTON_GAP;
-    QRect line { divider.left() + PINNED_TABS_SEPARATOR_INSET, divider.center().y(), max(0, line_right - divider.left() - PINNED_TABS_SEPARATOR_INSET), 1 };
-    painter.fillRect(line, ChromeStyle::chrome_separator(palette));
-    if (!clear_button.isEmpty()) {
-        painter.save();
-        painter.setOpacity(title_opacity);
-        painter.setPen(m_clear_button_hovered ? text_color : ChromeStyle::chrome_muted_text(palette));
-        painter.drawText(clear_button, Qt::AlignCenter | Qt::TextSingleLine, QStringLiteral("Clear"));
-        painter.restore();
-    }
-
-    if (auto back_button = sidebar_back_button_rect(m_hovered_tab_index); !back_button.isEmpty()) {
-        QPainterPath path;
-        path.addRoundedRect(QRectF(back_button), TAB_BUTTON_RADIUS, TAB_BUTTON_RADIUS);
-        painter.fillPath(path, vertical_tab_hover_surface(palette, 1.0));
-        create_chrome_icon(ChromeIcon::Back, palette).paint(&painter, back_button.adjusted(3, 3, -3, -3));
-    }
-
-    // A line marks where a dragged tab lands, or the folder it lands at the end of.
-    if (m_sidebar_drop_target.has_value())
-        paint_sidebar_drop_marker(painter);
-
-    painter.restore();
-}
-
-void TabBar::paint_sidebar_drop_marker(QPainter& painter)
-{
-    auto const& target = *m_sidebar_drop_target;
-    auto const& sections = sidebar_sections();
-    auto region = pinned_region();
-    QRect marker;
-
-    if (target.section == SidebarDropTarget::Section::Favorites) {
-        if (region.count == 0)
-            return;
-        auto slot = static_cast<int>(target.index);
-        auto tile = vertical_tab_rect(min(slot, region.count - 1), region);
-        auto x = slot < region.count ? tile.left() : tile.right() + 1;
-        marker = { x - 1, tile.top() + 4, 2, tile.height() - 8 };
-    } else if (target.section == SidebarDropTarget::Section::Today) {
-        auto today_top = sidebar_divider_rect().bottom() + 1;
-        marker = { vertical_tabs_left() + TAB_CARD_SHAPE_HORIZONTAL_INSET, today_top + (static_cast<int>(target.index) * VERTICAL_TAB_HEIGHT) - 1, vertical_bar_width() - (2 * TAB_CARD_SHAPE_HORIZONTAL_INSET), 2 };
-    } else {
-        // Before the row of the item now at the index, or after the last row of the location.
-        Optional<int> y;
-        size_t depth = 0;
-        Optional<SidebarRow const&> last_row_of_location;
-        size_t index_in_location = 0;
-        auto end_of = [&](SidebarRow const& row) {
-            // The last row inside a folder that is open, or the folder's own row.
-            auto bottom = sidebar_row_rect(row).bottom() + 1;
-            if (row.kind == SidebarRow::Kind::Folder && !row.is_collapsed) {
-                bool inside = false;
-                for (auto const& other : sections.pinned_rows) {
-                    if (&other == &row) {
-                        inside = true;
-                        continue;
-                    }
-                    if (!inside)
-                        continue;
-                    if (other.depth <= row.depth)
-                        break;
-                    bottom = sidebar_row_rect(other).bottom() + 1;
-                }
-            }
-            return bottom;
-        };
-        for (auto const& row : sections.pinned_rows) {
-            if (row.parent_folder_id != target.parent_folder_id || row.item_id == 0)
-                continue;
-            if (index_in_location == target.index && !y.has_value()) {
-                y = sidebar_row_rect(row).top();
-                depth = row.depth;
-            }
-            last_row_of_location = row;
-            ++index_in_location;
-        }
-        if (!y.has_value()) {
-            if (last_row_of_location.has_value()) {
-                y = end_of(*last_row_of_location);
-                depth = last_row_of_location->depth;
-            } else if (target.parent_folder_id.has_value()) {
-                for (auto const& row : sections.pinned_rows) {
-                    if (row.kind == SidebarRow::Kind::Folder && row.item_id == *target.parent_folder_id) {
-                        y = sidebar_row_rect(row).bottom() + 1;
-                        depth = row.depth + 1;
-                    }
-                }
-            } else {
-                y = sidebar_divider_rect().top();
-            }
-        }
-        if (!y.has_value())
-            return;
-        auto indent = static_cast<int>(depth) * SIDEBAR_FOLDER_INDENT;
-        marker = { vertical_tabs_left() + indent + TAB_CARD_SHAPE_HORIZONTAL_INSET, *y - 1, vertical_bar_width() - indent - (2 * TAB_CARD_SHAPE_HORIZONTAL_INSET), 2 };
-    }
-
-    painter.fillRect(marker, Theme::accent());
-}
-
-bool TabBar::handle_sidebar_press(QMouseEvent* event)
-{
-    auto position = event->pos();
-
-    if (auto clear_button = sidebar_clear_button_rect(); !clear_button.isEmpty() && clear_button.contains(position)) {
-        if (on_clear_today_tabs)
-            on_clear_today_tabs();
-        return true;
-    }
-
-    if (auto folder = sidebar_folder_at(position); folder.has_value()) {
-        if (on_sidebar_folder_toggled)
-            on_sidebar_folder_toggled(folder->item_id);
-        return true;
-    }
-
-    auto index = tab_index_at(position);
-    if (auto back_button = sidebar_back_button_rect(index); !back_button.isEmpty() && back_button.contains(position)) {
-        auto* tab = m_tab_widget ? m_tab_widget->tab(index) : nullptr;
-        setCurrentIndex(index);
-        if (tab && on_back_to_pinned_url)
-            on_back_to_pinned_url(*tab);
-        return true;
-    }
-
-    return false;
-}
-
-void TabBar::update_sidebar_hover(QPoint position)
-{
-    auto folder = sidebar_folder_at(position);
-    Optional<WebView::SidebarItemId> hovered_folder;
-    if (folder.has_value())
-        hovered_folder = folder->item_id;
-    auto clear_button = shows_sidebar_sections() ? sidebar_clear_button_rect() : QRect {};
-    auto clear_button_hovered = !clear_button.isEmpty() && clear_button.contains(position);
-    if (hovered_folder == m_hovered_sidebar_folder && clear_button_hovered == m_clear_button_hovered)
-        return;
-    m_hovered_sidebar_folder = hovered_folder;
-    m_clear_button_hovered = clear_button_hovered;
-    update();
 }
 
 bool TabBar::vertical_tabs_are_on_right() const
@@ -3657,8 +3156,9 @@ int TabBar::max_scroll_offset() const
     if (tab_layout() == TabLayout::Horizontal)
         return count() > 0 ? max(0, horizontal_tab_rect_in_strip(*this, count() - 1).right() + 1 - width()) : 0;
     auto region = pinned_region();
-    if (shows_sidebar_sections())
-        return max(0, (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + sidebar_sections().content_height - height());
+    // Elytra:
+    if (auto content_height = m_elytra_sections->content_height(); content_height.has_value())
+        return max(0, (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + *content_height - height());
     return max(0, (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + ((count() - region.count) * VERTICAL_TAB_HEIGHT) - height());
 }
 
@@ -3697,19 +3197,9 @@ void TabBar::ensure_tab_visible(int index)
         return;
 
     // Where the tab sits in the part of the bar that scrolls.
-    if (shows_sidebar_sections() && index >= region.count) {
-        auto tab_rect = visual_tab_rect(index);
-        if (tab_rect.isEmpty())
-            return;
-        auto tab_top = tab_rect.top() + m_scroll_offset - VERTICAL_TAB_BAR_END_ROOM - region.fixed_height();
-        auto tab_bottom = tab_top + VERTICAL_TAB_HEIGHT;
-        auto visible_height = height() - (2 * VERTICAL_TAB_BAR_END_ROOM) - region.fixed_height();
-        if (tab_top < m_scroll_offset)
-            set_scroll_offset(tab_top);
-        else if (tab_bottom > m_scroll_offset + visible_height)
-            set_scroll_offset(tab_bottom - visible_height);
+    // Elytra:
+    if (m_elytra_sections->ensure_tab_visible(index, region))
         return;
-    }
     auto tab_top = index < region.count
         ? (index / region.columns) * region.row_pitch
         : region.height + ((index - region.count) * VERTICAL_TAB_HEIGHT) - region.fixed_height();
@@ -3988,11 +3478,8 @@ void TabBar::update_tab_button_geometry()
     for (int index = 0; index < count(); ++index) {
         auto tab_rect = shifted_tab_rect(index);
         if (!tab_rect.isValid()) {
-            // A tab in a collapsed folder of the Elytra layout's sidebar has no place, so neither do its buttons.
-            for (auto* button : { static_cast<QWidget*>(tab_close_button(index)), static_cast<QWidget*>(tab_audio_button(index)), static_cast<QWidget*>(microphone_indicator(index)), static_cast<QWidget*>(camera_indicator(index)) }) {
-                if (button && button->isVisible())
-                    button->setVisible(false);
-            }
+            // Elytra:
+            m_elytra_sections->hide_buttons_of_tab_without_place(index);
             continue;
         }
 
@@ -4059,85 +3546,14 @@ bool TabBar::start_window_move()
     return handle->startSystemMove();
 }
 
-// While the Elytra layout's sidebar is hidden, the page fills the window, and its native view takes the pointer's
-// events along the window's edge, so the pointer is followed through the events of the whole application.
-class SidebarEdgeWatcher final : public QObject {
-public:
-    AK_ALLOC_WITH_KMALLOC;
-
-    explicit SidebarEdgeWatcher(TabWidget& tab_widget)
-        : QObject(&tab_widget)
-        , m_tab_widget(tab_widget)
-    {
-    }
-
-    virtual ~SidebarEdgeWatcher() override { set_watching(false); }
-
-    void set_watching(bool watching)
-    {
-        if (m_watching == watching)
-            return;
-        m_watching = watching;
-        if (watching)
-            qApp->installEventFilter(this);
-        else
-            qApp->removeEventFilter(this);
-    }
-
-private:
-    virtual bool eventFilter(QObject* watched, QEvent* event) override
-    {
-        if (event->type() == QEvent::MouseMove)
-            m_tab_widget.pointer_moved_while_sidebar_is_hidden(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
-        return QObject::eventFilter(watched, event);
-    }
-
-    TabWidget& m_tab_widget;
-    bool m_watching { false };
-};
-
-// The Elytra layout's sidebar casts a shadow onto the page while it is out over it.
-// NB: Elsewhere than on macOS, its edge toward the page has only its divider line.
-class SidebarShadow final : public QObject {
-public:
-    AK_ALLOC_WITH_KMALLOC;
-
-    explicit SidebarShadow(QObject& parent)
-        : QObject(&parent)
-    {
-    }
-
-    void follow(QWidget* sidebar, [[maybe_unused]] QColor const& fill_color)
-    {
-#if defined(AK_OS_MACOS)
-        if (!sidebar) {
-            if (m_is_shown)
-                m_shadow.hide();
-            m_is_shown = false;
-            return;
-        }
-        // NB: Core Animation's blur radius is a little over 40% of the CSS one of the design's popover level.
-        m_shadow.follow(*sidebar, QMargins(0, 0, SIDEBAR_SHADOW_ROOM, 0), 0, 15, 0, QColor(0, 0, 0, Theme::is_dark() ? 115 : 41), fill_color);
-        m_is_shown = true;
-#else
-        (void)sidebar;
-#endif
-    }
-
-private:
-#if defined(AK_OS_MACOS)
-    static constexpr int SIDEBAR_SHADOW_ROOM = 36;
-    AppKitViewShadow m_shadow;
-    bool m_is_shown { false };
-#endif
-};
-
 TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     : QWidget(parent)
     , m_show_all_tabs_button(Application::settings().appearance().show_all_tabs_button)
     , m_show_sidebar_button(Application::settings().appearance().show_sidebar_button)
     , m_show_home_button(Application::settings().appearance().show_home_button)
 {
+    // Elytra:
+    m_elytra_chrome = new ElytraSidebarChrome(*this);
     // NB: The window is marked as private before any chrome inside it is made.
     if (is_private == WebView::IsPrivate::Yes)
         Theme::mark_private_window(*window());
@@ -4339,9 +3755,6 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_vertical_tabs_resize_handle->setCursor(Qt::SizeHorCursor);
     m_vertical_tabs_resize_handle->installEventFilter(this);
     m_vertical_tabs_resize_handle->hide();
-
-    m_sidebar_edge_watcher = new SidebarEdgeWatcher(*this);
-    m_sidebar_shadow = new SidebarShadow(*this);
 
     m_vertical_tabs_hover_expand_timer = new QTimer(this);
     m_vertical_tabs_hover_expand_timer->setSingleShot(true);
@@ -4609,7 +4022,8 @@ void TabWidget::set_tab_bar_visible(bool visible)
         set_vertical_tabs_hover_expanded(false);
     m_notification_bar_column->setVisible(m_tab_bar_visible);
 
-    update_page_card();
+    // Elytra:
+    m_elytra_chrome->update_page_card();
     update_tab_chrome_visibility();
     update_tab_layout();
     // NB: The collapsed sidebar's buttons sit in the toolbar, which a layout built while the tab bar was hidden left
@@ -4707,156 +4121,6 @@ void TabWidget::set_everything_in_sidebar(bool everything_in_sidebar)
     rebuild_layout();
 }
 
-void TabWidget::set_sidebar_layout(WebView::SidebarLayout layout)
-{
-    if (m_sidebar_layout == layout)
-        return;
-    m_sidebar_layout = layout;
-    set_vertical_tabs_hover_expanded(false);
-    rebuild_layout();
-}
-
-// The Elytra layout is a preset of everything in the sidebar, which the settings make sure of. Until they all reach
-// this widget, it is the layout that they make.
-bool TabWidget::is_elytra_layout() const
-{
-    return m_sidebar_layout == WebView::SidebarLayout::Elytra && m_vertical_tabs_enabled && m_everything_in_sidebar;
-}
-
-// In the Elytra layout, the sidebar is never a rail. It is open, docked beside the page, or hidden, and then it slides
-// out over the page from the window's edge. Either way, it holds what the open sidebar does.
-bool TabWidget::sidebar_is_hidden() const
-{
-    return is_elytra_layout() && m_tab_bar_visible && m_sidebar_hidden;
-}
-
-// The Elytra layout keeps the sidebar open, and hides it instead of collapsing it. Another layout takes the sidebar
-// back as it was, collapsed where it was hidden.
-void TabWidget::sync_elytra_layout_state()
-{
-    auto is_elytra = is_elytra_layout();
-    if (is_elytra == m_elytra_layout_is_active)
-        return;
-    m_elytra_layout_is_active = is_elytra;
-
-    if (m_vertical_tabs_toggle_animation)
-        m_vertical_tabs_toggle_animation->stop();
-    m_vertical_tabs_toggling = false;
-    m_vertical_tabs_collapse_pending = false;
-    m_vertical_tabs_hover_expand_timer->stop();
-    m_vertical_tabs_hover_collapse_timer->stop();
-    m_vertical_tabs_hover_expand_animation->stop();
-    m_vertical_tabs_hover_expanded = false;
-    m_vertical_tabs_hover_expand_progress = 0;
-
-    if (is_elytra) {
-        m_sidebar_hidden = !m_vertical_tabs_expanded;
-        m_vertical_tabs_expanded = true;
-    } else {
-        if (m_sidebar_hidden)
-            m_vertical_tabs_expanded = false;
-        m_sidebar_hidden = false;
-    }
-}
-
-void TabWidget::set_sidebar_hidden(bool hidden)
-{
-    m_vertical_tabs_toggle_shows_expanded = !hidden;
-    update_vertical_tabs_toggle_text();
-    if (m_sidebar_hidden == hidden)
-        return;
-    m_sidebar_hidden = hidden;
-    set_vertical_tabs_hover_expanded(false);
-    rebuild_layout();
-}
-
-// The hidden sidebar slides out when the pointer reaches the window's edge on its side, anywhere along it.
-QRect TabWidget::sidebar_edge_trigger_rect() const
-{
-    return { 0, 0, SIDEBAR_EDGE_TRIGGER_WIDTH, height() };
-}
-
-// NB: The page fills the window while the sidebar is hidden, and its native view takes the pointer's events there, so
-//     the pointer is followed through the application's events rather than by a widget along the edge.
-void TabWidget::update_sidebar_edge_watcher()
-{
-    if (!m_sidebar_edge_watcher)
-        return;
-    m_sidebar_edge_watcher->set_watching(sidebar_is_hidden());
-}
-
-void TabWidget::pointer_moved_while_sidebar_is_hidden(QPoint global_position)
-{
-    if (!sidebar_is_hidden() || m_vertical_tabs_hover_expanded || m_vertical_tabs_hover_expand_timer->isActive())
-        return;
-    if (!window()->isActiveWindow() && !window()->underMouse())
-        return;
-    if (!sidebar_edge_trigger_rect().contains(mapFromGlobal(global_position)))
-        return;
-    auto delay = Application::settings().config_variable_as_integer<int>(WebView::ConfigVariableID::VerticalTabsHoverExpandDelay);
-    m_vertical_tabs_hover_expand_timer->start(delay);
-}
-
-// The sidebar that slid out stays while something in it is in use: a menu or panel it opened, or its address field.
-bool TabWidget::sidebar_is_held_out() const
-{
-    if (!sidebar_is_hidden() || !m_vertical_tabs_hover_expanded)
-        return false;
-    if (QApplication::activePopupWidget())
-        return true;
-    if (m_all_tabs_popover && m_all_tabs_popover->isVisible())
-        return true;
-    if (m_toolbar->location_edit_has_focus())
-        return true;
-    auto* focus_widget = QApplication::focusWidget();
-    return focus_widget && m_vertical_tab_bar_column->isAncestorOf(focus_widget);
-}
-
-// A key that goes to the address field brings the hidden sidebar out at once.
-void TabWidget::reveal_hidden_sidebar()
-{
-    if (!sidebar_is_hidden() || m_vertical_tabs_hover_expanded)
-        return;
-    set_vertical_tabs_hover_expanded(true);
-}
-
-// On macOS, the traffic lights are in the sidebar's top row, so they are hidden with it, and come out with it once it is
-// all the way out.
-void TabWidget::update_native_window_controls_visibility()
-{
-#if defined(AK_OS_MACOS)
-    auto hide = sidebar_is_hidden() && !(m_vertical_tabs_hover_expanded && m_vertical_tabs_hover_expand_progress >= 1);
-    if (hide == m_native_window_controls_hidden)
-        return;
-    m_native_window_controls_hidden = hide;
-    set_appkit_window_controls_hidden(*window(), hide);
-#endif
-}
-
-// The sidebar that slid out over the page casts a shadow onto it.
-void TabWidget::update_sidebar_shadow()
-{
-    if (!m_sidebar_shadow)
-        return;
-    auto casts_shadow = sidebar_is_hidden() && m_vertical_tabs_hover_expanded && m_vertical_tab_bar_column->isVisible();
-    m_sidebar_shadow->follow(casts_shadow ? m_vertical_tab_bar_column : nullptr, Theme::chrome(*this).sidebar);
-}
-
-// In the Elytra layout, the page is a card with rounded corners, inset in the sidebar's color. With the sidebar hidden,
-// and without chrome, as in full screen, the page fills the window.
-void TabWidget::update_page_card()
-{
-    // NB: Like the sidebar, the card's margin is hidden with it, and the page fills the window.
-    auto is_card = is_elytra_layout() && m_tab_bar_visible && !m_sidebar_hidden;
-    auto margin = is_card ? PAGE_CARD_MARGIN : 0;
-    if (m_page_row)
-        m_page_row->setContentsMargins(margin, margin, margin, margin);
-#ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
-    m_page_host->set_corner_radius(is_card ? PAGE_CARD_RADIUS : 0);
-#endif
-    m_page_column->update();
-}
-
 // With everything in the sidebar, the open sidebar holds the toolbar. The collapsed sidebar leaves it across the top of
 // the window, as without.
 bool TabWidget::toolbar_is_in_sidebar() const
@@ -4871,11 +4135,9 @@ bool TabWidget::toolbar_is_in_sidebar() const
 
 void TabWidget::set_vertical_tabs_expanded(bool expanded)
 {
-    // NB: Collapsing the Elytra layout's sidebar hides it.
-    if (is_elytra_layout()) {
-        set_sidebar_hidden(!expanded);
+    // Elytra:
+    if (m_elytra_chrome->set_vertical_tabs_expanded(expanded))
         return;
-    }
     if (m_vertical_tabs_collapse_pending && !expanded)
         return;
     if (m_vertical_tabs_expanded == expanded && !m_vertical_tabs_collapse_pending)
@@ -4974,7 +4236,7 @@ void TabWidget::float_sidebar_buttons_while_toggling()
         m_floating_buttons_strip->hide();
         m_ladybird_button->show();
         // Elytra:
-        m_all_tabs_button->setVisible(shows_all_tabs_button());
+        m_all_tabs_button->setVisible(m_elytra_chrome->shows_all_tabs_button());
         return;
     }
 
@@ -5422,15 +4684,11 @@ bool TabWidget::eventFilter(QObject* watched, QEvent* event)
     if (watched == m_vertical_tabs_content && event->type() == QEvent::Leave)
         defer_update_vertical_tabs_hover_expanded();
 
-    if ((watched == m_page_column || watched == m_vertical_tabs_content) && (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
+    if ((watched == m_page_column || watched == m_vertical_tabs_content) && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
         place_toolbar_over_page_column();
-    }
 
-    // The page card's margin is in the sidebar's color.
-    if (watched == m_page_column && event->type() == QEvent::Paint && is_elytra_layout() && m_tab_bar_visible) {
-        QPainter painter(m_page_column);
-        painter.fillRect(m_page_column->rect(), Theme::chrome(*this).sidebar);
-    }
+    // Elytra:
+    m_elytra_chrome->paint_page_card_margin(watched, event);
 
     // NB: Each step of a sidebar toggle lays out the sidebar itself, with the pictures of its buttons on top.
     if (watched == m_toolbar && event->type() == QEvent::Resize && !slides_page_with_toggling_sidebar()) {
@@ -5577,8 +4835,9 @@ bool TabWidget::vertical_tabs_effectively_expanded() const
 
 bool TabWidget::can_expand_vertical_tabs_on_hover() const
 {
-    if (is_elytra_layout())
-        return sidebar_is_hidden();
+    // Elytra:
+    if (auto can_expand = m_elytra_chrome->can_expand_on_hover(); can_expand.has_value())
+        return *can_expand;
     return m_tab_bar_visible && m_vertical_tabs_enabled && m_vertical_tabs_expand_on_hover && !m_vertical_tabs_expanded;
 }
 
@@ -5594,9 +4853,8 @@ bool TabWidget::cursor_is_over_vertical_tabs() const
     if (m_vertical_tab_bar_column->underMouse() || m_tab_bar->underMouse() || m_new_tab_button->underMouse())
         return true;
 
-    // NB: The hidden sidebar starts to slide out from beyond the window's edge, so the edge that slides it out keeps it
-    //     there meanwhile.
-    if (sidebar_is_hidden() && sidebar_edge_trigger_rect().contains(mapFromGlobal(QCursor::pos())))
+    // Elytra:
+    if (m_elytra_chrome->pointer_is_at_hidden_sidebar_edge())
         return true;
 
     auto vertical_tabs_x = vertical_tabs_are_on_right() ? max(0, m_vertical_tabs_content->width() - current_vertical_tabs_width()) : 0;
@@ -5624,8 +4882,8 @@ int TabWidget::vertical_tabs_layout_width() const
     // NB: While the sidebar opens or closes, the page keeps its room, and resizes once at the end.
     if (m_vertical_tabs_toggling)
         return m_vertical_tabs_toggle_layout_width;
-    // NB: The hidden sidebar slides out over the page, which keeps the whole window.
-    if (sidebar_is_hidden())
+    // Elytra: The hidden sidebar slides out over the page, which keeps the whole window.
+    if (m_elytra_chrome->sidebar_is_hidden())
         return 0;
     return m_vertical_tabs_expanded ? vertical_tabs_expanded_width() : VERTICAL_TABS_COLLAPSED_WIDTH;
 }
@@ -5691,8 +4949,7 @@ int TabWidget::minimum_vertical_tabs_expanded_width() const
     if (m_everything_in_sidebar) {
         top_row_width += SIDEBAR_TOGGLE_MINIMUM_GAP + WindowToolbar::navigation_buttons_width_in_sidebar();
         // Elytra:
-        if (elytra_toggle_starts_top_row())
-            top_row_width += VERTICAL_TABS_TOGGLE_BUTTON_SIZE - ELYTRA_SIDEBAR_TOGGLE_ICON_PADDING + ALL_TABS_BUTTON_LEADING_GAP;
+        top_row_width += m_elytra_chrome->top_row_toggle_width();
     } else {
         if (m_show_all_tabs_button)
             top_row_width += m_ladybird_buttons->layout()->spacing() + m_all_tabs_button->sizeHint().width();
@@ -5742,7 +4999,8 @@ void TabWidget::rebuild_layout()
             QTimer::singleShot(0, focus_widget.data(), restore);
     };
 
-    sync_elytra_layout_state();
+    // Elytra:
+    m_elytra_chrome->sync_state();
 
     clear_layout(*m_main_layout);
     clear_layout(*m_tab_bar_row_layout);
@@ -5761,15 +5019,16 @@ void TabWidget::rebuild_layout()
     update_toolbar_window_controls_visibility();
     m_toolbar->set_arrangement(toolbar_is_in_sidebar() ? ToolbarArrangement::Sidebar : ToolbarArrangement::Row, window_controls_are_on_left(), SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
     // Elytra:
-    m_toolbar->set_feedback_button_allowed(!is_elytra_layout());
+    m_elytra_chrome->update_toolbar();
 
     // Keep room for the All Tabs button while a picture stands in for it during a sidebar animation.
     auto all_tabs_button_size_policy = m_all_tabs_button->sizePolicy();
     // Elytra:
-    all_tabs_button_size_policy.setRetainSizeWhenHidden(shows_all_tabs_button());
+    all_tabs_button_size_policy.setRetainSizeWhenHidden(m_elytra_chrome->shows_all_tabs_button());
     m_all_tabs_button->setSizePolicy(all_tabs_button_size_policy);
     place_all_tabs_and_sidebar_toggle();
-    m_all_tabs_button->setVisible(shows_all_tabs_button());
+    // Elytra:
+    m_all_tabs_button->setVisible(m_elytra_chrome->shows_all_tabs_button());
     if (m_tab_bar->tab_layout() == TabLayout::Horizontal)
         m_vertical_tabs_toggle_button->hide();
 
@@ -6056,20 +5315,7 @@ void TabWidget::update_all_tabs_entries()
 bool TabWidget::sidebar_toggle_stays_in_corner() const
 {
     // Elytra: The toggle is in the sidebar's top row instead, and the bookmarks button, which follows it, is gone.
-    return m_everything_in_sidebar && m_vertical_tabs_enabled && !is_elytra_layout();
-}
-
-// Elytra: The footer holds only the space switcher, so the all-tabs button is hidden. Its shortcut and menu item still
-// show the list.
-bool TabWidget::shows_all_tabs_button() const
-{
-    return m_show_all_tabs_button && !is_elytra_layout();
-}
-
-// Elytra:
-bool TabWidget::elytra_toggle_starts_top_row() const
-{
-    return is_elytra_layout() && m_show_sidebar_button;
+    return m_everything_in_sidebar && m_vertical_tabs_enabled && !m_elytra_chrome->is_elytra_layout();
 }
 
 bool TabWidget::bookmarks_are_in_sidebar() const
@@ -6146,7 +5392,7 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
     auto bookmarks_travel = toggle_moves_toolbar();
     m_bookmarks_menu_button->setAttribute(Qt::WA_TransparentForMouseEvents, bookmarks_travel);
     // Elytra:
-    if ((!toolbar_is_in_sidebar() || bookmarks_travel || is_elytra_layout()) && m_bookmarks_menu_button->parentWidget() != m_vertical_tab_bar_column)
+    if ((!toolbar_is_in_sidebar() || bookmarks_travel || m_elytra_chrome->is_elytra_layout()) && m_bookmarks_menu_button->parentWidget() != m_vertical_tab_bar_column)
         m_bookmarks_menu_button->setParent(m_vertical_tab_bar_column);
 
     if (m_tab_bar->tab_layout() != TabLayout::Horizontal && vertical_tabs_are_on_right()) {
@@ -6177,15 +5423,11 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
         m_toolbar->set_sidebar_footer_leading_room(sidebar_first_footer_button_x() - vertical_tabs_side_margin(true));
     }
 
-    // Elytra: The footer keeps the same inset at both ends, so the space switcher is centered in it. Favorites take the
-    //         bookmarks button's place.
-    if (is_elytra_layout()) {
-        m_toolbar->set_sidebar_footer_leading_room(SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
-        m_bookmarks_menu_button->hide();
-    }
+    // Elytra:
+    m_elytra_chrome->place_footer(*m_bookmarks_menu_button);
 
     // Elytra: The hidden all-tabs button waits beside the Ladybird button.
-    if (!toolbar_is_in_sidebar() || is_elytra_layout()) {
+    if (!toolbar_is_in_sidebar() || m_elytra_chrome->is_elytra_layout()) {
         if (m_all_tabs_button->parentWidget() != m_ladybird_buttons) {
             m_all_tabs_button->setParent(m_ladybird_buttons);
             m_ladybird_buttons->layout()->addWidget(m_all_tabs_button);
@@ -6309,12 +5551,8 @@ void TabWidget::rebuild_layout_for_vertical_tabs()
                 }
             }
 
-            // Elytra: The sidebar's toggle starts the top row, beside the traffic lights, as in Arc.
-            if (elytra_toggle_starts_top_row()) {
-                top_row_layout->addSpacing(max(0, ladybird_leading_room + LADYBIRD_BUTTON_FOCUS_RING_ROOM - ELYTRA_SIDEBAR_TOGGLE_ICON_PADDING));
-                top_row_layout->addWidget(m_vertical_tabs_toggle_button, 0, Qt::AlignVCenter);
-                ladybird_leading_room = ALL_TABS_BUTTON_LEADING_GAP - LADYBIRD_BUTTON_FOCUS_RING_ROOM;
-            }
+            // Elytra:
+            m_elytra_chrome->place_toggle_in_top_row(*top_row_layout, *m_vertical_tabs_toggle_button, ladybird_leading_room);
 
             top_row_layout->addSpacing(ladybird_leading_room);
             top_row_layout->addWidget(m_ladybird_buttons, 0, Qt::AlignVCenter);
@@ -6394,11 +5632,8 @@ void TabWidget::paint_vertical_tabs_column()
     auto const& chrome = Theme::chrome(*this);
     auto column_rect = m_vertical_tab_bar_column->rect();
     auto page_edge_x = vertical_tabs_are_on_right() ? column_rect.left() : column_rect.right();
-    // NB: In the Elytra layout, the page card's margin parts the sidebar from the page. Only the sidebar that slides
-    //     out over the page has an edge of its own there.
-    auto divider = chrome.divider;
-    if (is_elytra_layout() && !m_vertical_tabs_hover_expanded)
-        divider.setAlpha(0);
+    // Elytra:
+    auto divider = m_elytra_chrome->page_edge_divider(chrome.divider);
 
     // NB: While the sidebar opens or closes, its top row turns between its own color and the toolbar's, which the
     //     collapsed sidebar sits below, so that the corner doesn't change color at once as the layout switches.
@@ -6475,7 +5710,8 @@ void TabWidget::add_page_to_page_column()
     if (m_extension_side_panel)
         m_page_row->addWidget(m_extension_side_panel);
     m_page_column_layout->addWidget(&m_toolbar->performance_monitor_row());
-    update_page_card();
+    // Elytra:
+    m_elytra_chrome->update_page_card();
 }
 
 void TabWidget::set_extension_side_panel(ExtensionSidePanel* panel)
@@ -6567,10 +5803,9 @@ int TabWidget::current_vertical_tabs_width() const
 {
     if (m_vertical_tabs_toggling)
         return m_vertical_tabs_toggle_from_width + qRound((m_vertical_tabs_toggle_to_width - m_vertical_tabs_toggle_from_width) * m_vertical_tabs_toggle_progress);
-    // NB: The hidden sidebar slides out at its full width (see vertical_tabs_chrome_rect()), so that its contents are laid
-    //     out once rather than on every step.
-    if (sidebar_is_hidden())
-        return m_vertical_tabs_hover_expanded ? vertical_tabs_expanded_width() : 0;
+    // Elytra:
+    if (auto width = m_elytra_chrome->hidden_sidebar_width(); width.has_value())
+        return *width;
     if (m_vertical_tabs_hover_expanded)
         return VERTICAL_TABS_COLLAPSED_WIDTH + qRound((vertical_tabs_expanded_width() - VERTICAL_TABS_COLLAPSED_WIDTH) * m_vertical_tabs_hover_expand_progress);
 
@@ -6607,7 +5842,7 @@ void TabWidget::update_vertical_tabs_resize_handle()
     auto is_vertical = m_tab_bar->tab_layout() != TabLayout::Horizontal;
     // NB: The handle is a native view over the page, and shows what Qt drew behind it rather than the page. While the
     //     sidebar opens or closes, its edge moves away from the handle, so the handle stays hidden until it settles.
-    auto show_resize_handle = m_tab_bar_visible && is_vertical && m_vertical_tabs_expanded && !m_vertical_tabs_toggling && !sidebar_is_hidden();
+    auto show_resize_handle = m_tab_bar_visible && is_vertical && m_vertical_tabs_expanded && !m_vertical_tabs_toggling && !m_elytra_chrome->sidebar_is_hidden(); // Elytra
     m_vertical_tabs_resize_handle->setVisible(show_resize_handle);
     if (!show_resize_handle) {
         m_vertical_tabs_resize_handle->releaseMouse();
@@ -6650,8 +5885,8 @@ void TabWidget::update_vertical_tabs_content_separator()
     // NB: With the toolbar in the sidebar, the page runs up to the window's top, so there is no toolbar above it to
     //     separate it from.
     auto has_page_bookmarks_bar = !m_bookmarks_bar->isHidden();
-    // NB: In the Elytra layout, the page card's margin parts the toolbar from the page.
-    auto show_content_separator = m_tab_bar_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !has_page_bookmarks_bar && !toolbar_is_in_sidebar() && !is_elytra_layout();
+    // Elytra: The page card's margin parts the toolbar from the page.
+    auto show_content_separator = m_tab_bar_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !has_page_bookmarks_bar && !toolbar_is_in_sidebar() && !m_elytra_chrome->is_elytra_layout();
     m_vertical_tabs_content_separator->setVisible(show_content_separator);
     if (!show_content_separator)
         return;
@@ -6683,9 +5918,9 @@ QRect TabWidget::vertical_tabs_chrome_rect() const
     // NB: The open sidebar runs the full height of the window, and the collapsed one starts below the toolbar.
     auto chrome_height = m_vertical_tabs_expanded ? 0 : m_toolbar->height();
     auto chrome_width = current_vertical_tabs_width();
-    // The hidden sidebar slides out from beyond the window's left edge.
-    if (sidebar_is_hidden())
-        return { -qRound(chrome_width * (1 - m_vertical_tabs_hover_expand_progress)), 0, chrome_width, height() };
+    // Elytra:
+    if (auto rect = m_elytra_chrome->hidden_sidebar_rect(chrome_width); rect.has_value())
+        return *rect;
     return {
         vertical_tabs_are_on_right() ? max(0, width() - chrome_width) : 0,
         chrome_height,
@@ -6724,8 +5959,8 @@ void TabWidget::update_tab_layout()
         set_dynamic_property_if_needed(*m_vertical_tab_bar_column, VERTICAL_TABS_POSITION_PROPERTY, vertical_tabs_position_property_value(m_vertical_tabs_position));
         update_vertical_tabs_button_layout();
         update_vertical_tabs_overlay_geometry();
-        update_sidebar_edge_watcher();
-        update_native_window_controls_visibility();
+        // Elytra:
+        m_elytra_chrome->update_edge_watcher_and_window_controls();
         m_vertical_tabs_content_layout->activate();
         m_tab_bar->set_available_width(vertical_tabs_tab_width());
         update_vertical_tabs_resize_handle();
@@ -6733,9 +5968,9 @@ void TabWidget::update_tab_layout()
         return;
     }
 
-    update_sidebar_edge_watcher();
-    update_native_window_controls_visibility();
-    update_sidebar_shadow();
+    // Elytra:
+    m_elytra_chrome->update_edge_watcher_and_window_controls();
+    m_elytra_chrome->update_sidebar_shadow();
     update_vertical_tabs_resize_handle();
     update_vertical_tabs_content_separator();
 
@@ -6874,18 +6109,19 @@ void TabWidget::update_vertical_tabs_overlay_geometry()
         return;
     }
 
-    // NB: The hidden sidebar has no width, and stays hidden until it slides out.
+    // Elytra: The hidden sidebar has no width, and stays hidden until it slides out.
     auto chrome_rect = vertical_tabs_chrome_rect();
     if (chrome_rect.width() <= 0) {
         m_vertical_tab_bar_column->hide();
-        update_sidebar_shadow();
+        m_elytra_chrome->update_sidebar_shadow();
         return;
     }
 
     m_vertical_tab_bar_column->setGeometry(chrome_rect);
     m_vertical_tab_bar_column->show();
     m_vertical_tab_bar_column->raise();
-    update_sidebar_shadow();
+    // Elytra:
+    m_elytra_chrome->update_sidebar_shadow();
 
 #if defined(AK_OS_MACOS)
     ensure_appkit_window_is_exposed(*m_vertical_tab_bar_column);
@@ -6928,8 +6164,9 @@ void TabWidget::update_vertical_tabs_content_overlay()
         return;
 
     int overlap = 0;
-    if (sidebar_is_hidden() && m_vertical_tabs_hover_expanded)
-        overlap = max(0, vertical_tabs_chrome_rect().right() + 1);
+    // Elytra:
+    if (auto hidden_sidebar_overlap = m_elytra_chrome->hidden_sidebar_overlap(); hidden_sidebar_overlap.has_value())
+        overlap = *hidden_sidebar_overlap;
     else if (m_tab_bar_visible && m_vertical_tabs_hover_expanded && m_tab_bar->tab_layout() != TabLayout::Horizontal)
         overlap = max(0, current_vertical_tabs_width() - vertical_tabs_layout_width());
 
@@ -6952,7 +6189,8 @@ void TabWidget::update_vertical_tabs_hover_expanded()
     if (!m_vertical_tabs_hover_expanded && !m_vertical_tabs_hover_expand_timer->isActive())
         return;
 
-    if (!cursor_is_over_vertical_tabs() && !sidebar_is_held_out())
+    // Elytra:
+    if (!cursor_is_over_vertical_tabs() && !m_elytra_chrome->sidebar_is_held_out())
         set_vertical_tabs_hover_expanded(false);
 }
 
@@ -7226,6 +6464,33 @@ void TabCaptureIndicator::paintEvent(QPaintEvent*)
     QRect glyph_rect { (width() - glyph_size) / 2, (height() - glyph_size) / 2, glyph_size, glyph_size };
     auto icon = m_device == Device::Camera ? ChromeIcon::Camera : ChromeIcon::Microphone;
     create_chrome_icon(icon, takes_icon_color ? chrome.icon : chrome.muted).paint(&painter, glyph_rect);
+}
+
+// Elytra: The metrics that the Elytra layout's parts of the tab bar and the tab widget share with them.
+ElytraTabBarMetrics const& elytra_tab_bar_metrics()
+{
+    static ElytraTabBarMetrics const metrics {
+        .row_height = VERTICAL_TAB_HEIGHT,
+        .row_radius = VERTICAL_TAB_RADIUS,
+        .bar_end_room = VERTICAL_TAB_BAR_END_ROOM,
+        .pinned_tabs_separator_height = PINNED_TABS_SEPARATOR_HEIGHT,
+        .pinned_tabs_separator_inset = PINNED_TABS_SEPARATOR_INSET,
+        .card_shape_horizontal_inset = TAB_CARD_SHAPE_HORIZONTAL_INSET,
+        .content_leading_inset = VERTICAL_TAB_CONTENT_LEADING_INSET,
+        .content_horizontal_inset = TAB_CONTENT_HORIZONTAL_INSET,
+        .content_gap = HORIZONTAL_TAB_CONTENT_GAP,
+        .content_button_gap = TAB_CONTENT_BUTTON_GAP,
+        .button_radius = TAB_BUTTON_RADIUS,
+        .card_shape_rect = [](QRect const& rect) { return tab_card_shape_rect(rect); },
+        .card_shape_rect_f = [](QRectF const& rect) { return tab_card_shape_rect(rect); },
+        .hover_surface = [](QPalette const& palette, qreal hover_progress) { return vertical_tab_hover_surface(palette, hover_progress); },
+        .sidebar_content_inset = SIDEBAR_CONTENT_INSET,
+        .expanded_sidebar_side_margin = vertical_tabs_side_margin(true),
+        .toggle_button_size = VERTICAL_TABS_TOGGLE_BUTTON_SIZE,
+        .all_tabs_button_leading_gap = ALL_TABS_BUTTON_LEADING_GAP,
+        .ladybird_button_focus_ring_room = LADYBIRD_BUTTON_FOCUS_RING_ROOM,
+    };
+    return metrics;
 }
 
 }

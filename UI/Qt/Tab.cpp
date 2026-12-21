@@ -24,7 +24,8 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeStyle.h>
 // Elytra:
-#include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSidebar.h>
+#include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
@@ -503,27 +504,6 @@ void Tab::create_tab_context_menu()
             m_window->pin_tab(*this);
     });
 
-    // In the Elytra layout, a tab can also be a Favorite, live in a folder, and go back to the URL it was pinned at.
-    m_favorite_tab_action = new QAction("Add to &Favorites", this);
-    QObject::connect(m_favorite_tab_action, &QAction::triggered, this, [this]() {
-        m_window->set_tab_favorite(*this, !m_window->tab_is_favorite(*this));
-    });
-
-    m_move_to_folder_menu = new QMenu("Move to F&older", this);
-    QObject::connect(m_move_to_folder_menu, &QMenu::aboutToShow, this, [this]() {
-        m_window->populate_move_to_folder_menu(*this, *m_move_to_folder_menu);
-    });
-
-    m_back_to_pinned_url_action = new QAction("&Back to Pinned URL", this);
-    QObject::connect(m_back_to_pinned_url_action, &QAction::triggered, this, [this]() {
-        m_window->go_back_to_pinned_url(*this);
-    });
-
-    m_set_pinned_url_action = new QAction("Make This Page the Pinned &URL", this);
-    QObject::connect(m_set_pinned_url_action, &QAction::triggered, this, [this]() {
-        m_window->set_pinned_url_to_current_page(*this);
-    });
-
     auto* new_tab_action = new QAction(this);
     QObject::connect(new_tab_action, &QAction::triggered, this, [this]() {
         m_window->open_new_tab(BrowserWindow::TabLocation::after_tab(*this));
@@ -590,10 +570,6 @@ void Tab::create_tab_context_menu()
     m_context_menu->addAction(reload_tab_action);
     m_context_menu->addAction(duplicate_tab_action);
     m_context_menu->addAction(m_pin_tab_action);
-    m_context_menu->addAction(m_favorite_tab_action);
-    m_context_menu->addMenu(m_move_to_folder_menu);
-    m_context_menu->addAction(m_back_to_pinned_url_action);
-    m_context_menu->addAction(m_set_pinned_url_action);
     m_context_menu->addAction(mute_tab_action);
     m_context_menu->addAction(unload_tab_action);
     m_context_menu->addSeparator();
@@ -605,8 +581,6 @@ void Tab::create_tab_context_menu()
     m_context_menu->addAction(close_following_tabs_action);
     m_context_menu->addSeparator();
     m_context_menu->addAction(Application::the().reopen_recently_closed_tab_action());
-    // Elytra:
-    m_window->elytra_spaces().add_to_tab_context_menu(*this, *m_context_menu, m_move_to_folder_menu->menuAction());
 
     QObject::connect(m_context_menu, &QMenu::aboutToShow, this, [this, new_tab_action, reload_tab_action, close_following_tabs_action, mute_tab_action, unload_tab_action, move_to_new_window_action]() {
         auto is_horizontal = m_window->tab_widget().tab_bar()->tab_layout() == TabLayout::Horizontal;
@@ -618,19 +592,6 @@ void Tab::create_tab_context_menu()
         mute_tab_action->setEnabled(is_loaded());
         mute_tab_action->setText(is_loaded() && view().page_mute_state() == Web::HTML::MuteState::Muted ? "Un&mute Tab" : "&Mute Tab");
         move_to_new_window_action->setEnabled(m_window->tab_count() > 1);
-
-        // A pinned item lives in every window's sidebar, so it doesn't move to a window of its own.
-        auto elytra_sidebar = m_window->elytra_sidebar_is_active();
-        auto has_item = elytra_sidebar && m_sidebar_item_id.has_value();
-        if (has_item)
-            move_to_new_window_action->setEnabled(false);
-        m_favorite_tab_action->setVisible(elytra_sidebar);
-        m_favorite_tab_action->setText(m_window->tab_is_favorite(*this) ? "Remove from &Favorites" : "Add to &Favorites");
-        m_move_to_folder_menu->menuAction()->setVisible(elytra_sidebar);
-        m_back_to_pinned_url_action->setVisible(has_item);
-        m_back_to_pinned_url_action->setEnabled(has_item && m_window->tab_is_away_from_pinned_url(*this));
-        m_set_pinned_url_action->setVisible(has_item);
-        m_set_pinned_url_action->setEnabled(has_item && is_loaded() && m_window->tab_is_away_from_pinned_url(*this));
 
         // The process hosting the tab exits only once every tab it hosts is unloaded, so those tabs go together. A
         // tab that the user sees, or one that can't be unloaded, keeps the process, so then unloading frees nothing.
@@ -644,6 +605,9 @@ void Tab::create_tab_context_menu()
         else
             unload_tab_action->setText(QString("&Unload This and %1 Other Tabs from the Same Site").arg(other_tab_count));
     });
+
+    // Elytra: Favorites, folders, the pinned URL and spaces.
+    m_window->elytra_sidebar().add_to_tab_context_menu(*this, *m_context_menu, m_pin_tab_action, move_to_new_window_action);
 }
 
 // The window's toolbar can hold the address field while the tab goes away with the window.
@@ -745,9 +709,9 @@ void Tab::focus_location_editor(FocusRingTransition focus_ring_transition)
     if (!is_loaded())
         return;
 
-    // NB: The field is in the sidebar, which may be hidden.
+    // Elytra: The field is in the sidebar, which may be hidden.
     if (m_window)
-        m_window->tab_widget().reveal_hidden_sidebar();
+        m_window->tab_widget().elytra_chrome().reveal_hidden_sidebar();
 
 #if defined(AK_OS_MACOS)
     make_appkit_window_first_responder(*m_location_edit);

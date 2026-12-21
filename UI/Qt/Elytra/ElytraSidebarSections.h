@@ -1,0 +1,141 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/Function.h>
+#include <AK/Optional.h>
+#include <AK/Vector.h>
+#include <LibWebView/SidebarStore.h>
+#include <UI/Qt/PlainText.h>
+#include <UI/Qt/TabBar.h>
+
+#include <QObject>
+#include <QPoint>
+#include <QRect>
+
+class QContextMenuEvent;
+class QMouseEvent;
+class QPainter;
+
+namespace Ladybird {
+
+class Tab;
+
+// Where a tab dragged within the Elytra layout's sidebar lands: among the Favorites, among the pinned items at their
+// top level or in a folder, or among the Today tabs below the divider. The index is the tab's place there, counting the
+// dragged tab in its old place if it stays in the same location.
+struct SidebarDropTarget {
+    enum class Section : u8 {
+        Favorites,
+        Pinned,
+        Today,
+    };
+
+    bool operator==(SidebarDropTarget const&) const = default;
+
+    Section section { Section::Today };
+    Optional<WebView::SidebarItemId> parent_folder_id;
+    size_t index { 0 };
+};
+
+// The Elytra layout's sections of the tab bar. In the open sidebar, they show the Favorites as a grid of tiles, then the
+// pinned items with their folders, then a divider with Today's tabs below it. The store gives the folders, and each tab
+// names its item.
+//
+// NB: The tab bar owns this, and calls into it from its hooks (marked "Elytra:"), as the sections take the place of its
+//     own layout of the pinned and unpinned tabs.
+class ElytraSidebarSections final : public QObject {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit ElytraSidebarSections(TabBar&);
+
+    void set_store(WebView::SidebarStore const*);
+    // The space whose pinned items the sidebar shows.
+    void set_space_id(WebView::SidebarSpaceId);
+    // The store or the tabs' items changed.
+    void items_changed();
+    bool is_shown() const;
+
+    Function<void(Tab&, SidebarDropTarget)> on_tab_dropped;
+    Function<void(WebView::SidebarItemId)> on_folder_toggled;
+    Function<void(WebView::SidebarItemId, QPoint global_position)> on_folder_context_menu;
+    Function<void(QPoint global_position)> on_divider_context_menu;
+    Function<void()> on_clear_today_tabs;
+    Function<void(Tab&)> on_back_to_pinned_url;
+    // Whether a pinned tab has left the site it was pinned at, so that its row offers to go back.
+    Function<bool(Tab const&)> tab_is_away_from_pinned_site;
+
+    // Hooks for the tab bar. Each does nothing, or answers nothing, unless the sections are shown.
+    void invalidate();
+    Optional<int> favorites_count() const;
+    Optional<QRect> tab_rect(int index, TabBar::PinnedRegion const&) const;
+    Optional<int> tab_index_at(QPoint, TabBar::PinnedRegion const&) const;
+    // The height of everything below the Favorites' tiles.
+    Optional<int> content_height() const;
+    bool ensure_tab_visible(int index, TabBar::PinnedRegion const&);
+    Optional<ToolTipContent> tooltip_at(int hovered_tab, QPoint) const;
+    void paint(QPainter&, QRect const& clip);
+    bool handle_context_menu(QContextMenuEvent const&);
+    bool handle_press(QMouseEvent&);
+    void update_hover(QPoint);
+    bool handle_drop(QMouseEvent&);
+    Optional<int> drop_slot_at(QPoint) const;
+    bool update_drop_preview(QPoint);
+    void hide_drop_marker();
+    void forget_drop_target() { m_drop_target = {}; }
+    // A Favorite or pinned item lives in every window's sidebar, so a drag keeps it in this one.
+    bool keeps_dragged_tab(Tab const&) const;
+    // A tab in a collapsed folder has no place, so neither do its buttons.
+    void hide_buttons_of_tab_without_place(int index);
+
+private:
+    struct Row {
+        enum class Kind : u8 {
+            Tab,
+            Folder,
+        };
+        Kind kind { Kind::Tab };
+        int tab_index { -1 };
+        WebView::SidebarItemId item_id { 0 };
+        Optional<WebView::SidebarItemId> parent_folder_id;
+        size_t depth { 0 };
+        int top { 0 };
+        bool is_collapsed { false };
+    };
+    // The Favorites' tiles, which the pinned region holds, then one row for each pinned tab and folder that shows, the
+    // divider, and the Today tabs. The tops are where they are before scrolling.
+    struct Sections {
+        int favorites_count { 0 };
+        int pinned_end { 0 };
+        Vector<Row> pinned_rows;
+        int divider_top { 0 };
+        int today_top { 0 };
+        int content_height { 0 };
+    };
+
+    Sections const& sections() const;
+    Optional<Row const&> row_of_tab(int index) const;
+    QRect row_rect(Row const&) const;
+    QRect divider_rect() const;
+    QRect clear_button_rect() const;
+    QRect back_button_rect(int index) const;
+    Optional<Row const&> folder_at(QPoint) const;
+    Optional<SidebarDropTarget> drop_target_at(QPoint, bool incoming) const;
+    void paint_drop_marker(QPainter&);
+    Tab* tab(int index) const;
+
+    TabBar& m_tab_bar;
+    WebView::SidebarStore const* m_store { nullptr };
+    WebView::SidebarSpaceId m_space_id { WebView::DEFAULT_SIDEBAR_SPACE_ID };
+    mutable Optional<Sections> m_sections;
+    Optional<SidebarDropTarget> m_drop_target;
+    Optional<WebView::SidebarItemId> m_hovered_folder;
+    bool m_clear_button_hovered { false };
+};
+
+}

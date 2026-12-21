@@ -13,6 +13,8 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ChromeStyle.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Menu.h>
@@ -61,7 +63,8 @@ void Bookmarks::appearance_changed()
 void Bookmarks::tab_settings_changed()
 {
     update_show_bookmarks_bar_actions();
-    update_toggle_bookmark_shortcut();
+    // Elytra: Ctrl/Cmd+D pins the current tab instead.
+    update_elytra_toggle_bookmark_shortcut(*m_toggle_bookmark_action);
 }
 
 #if defined(AK_OS_MACOS)
@@ -72,14 +75,6 @@ static constexpr auto manage_bookmarks_shortcut = Qt::CTRL | Qt::SHIFT | Qt::Key
 static constexpr auto toggle_bookmark_shortcut = Qt::CTRL | Qt::Key_D;
 static constexpr auto bookmark_all_tabs_shortcut = Qt::CTRL | Qt::SHIFT | Qt::Key_D;
 static constexpr auto toggle_bookmark_bar_shortcut = Qt::CTRL | Qt::SHIFT | Qt::Key_B;
-
-// In the Elytra layout, Ctrl/Cmd+D pins the current tab instead, as in Arc.
-void Bookmarks::update_toggle_bookmark_shortcut()
-{
-    auto const& tab_settings = Application::settings().tab_settings();
-    auto is_elytra_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
-    m_toggle_bookmark_action->setShortcut(is_elytra_layout ? QKeySequence() : QKeySequence(toggle_bookmark_shortcut));
-}
 
 QList<QKeySequence> Bookmarks::shortcuts()
 {
@@ -115,7 +110,9 @@ void Bookmarks::create_actions()
     m_toggle_bookmark_action = create_action(m_action_owner, "Toggle Bookmark"sv, []() {
         Application::the().show_bookmark_popover();
     });
-    update_toggle_bookmark_shortcut();
+    m_toggle_bookmark_action->setShortcut(toggle_bookmark_shortcut);
+    // Elytra:
+    update_elytra_toggle_bookmark_shortcut(*m_toggle_bookmark_action);
     update_toggle_bookmark_action();
 
     m_bookmark_all_tabs_action = create_action(m_action_owner, "Bookmark All Tabs…"sv, [this]() {

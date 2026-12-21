@@ -16,6 +16,8 @@
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/ExtensionShortcut.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/HubConnection.h>
@@ -126,6 +128,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         view_menu->addAction(m_open_next_tab_action);
         view_menu->addAction(m_open_previous_tab_action);
         view_menu->addAction(m_search_tabs_action);
+        // Elytra:
         view_menu->addAction(m_toggle_pin_tab_action);
         view_menu->addSeparator();
 
@@ -198,6 +201,7 @@ void Application::add_global_application_actions(QWidget& parent)
     parent.addAction(m_open_next_tab_action);
     parent.addAction(m_open_previous_tab_action);
     parent.addAction(m_search_tabs_action);
+    // Elytra:
     parent.addAction(m_toggle_pin_tab_action);
     parent.addAction(m_move_focus_action);
     parent.addAction(m_open_file_action);
@@ -410,11 +414,11 @@ void Application::create_application_actions(PageOptions const& options)
         if (!tab)
             return;
 
-        // The keyboard shortcut never closes a pinned tab: It selects the first unpinned tab instead. Choosing the menu
-        // item still closes the tab. In the Elytra layout, closing a pinned item unloads it and keeps its row, so the
-        // shortcut does that.
+        // The keyboard shortcut never closes a pinned tab: It selects the first unpinned tab instead. Choosing the
+        // menu item still closes the tab.
         auto from_keyboard = QGuiApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::MetaModifier);
-        auto unloads_instead = active_window_if_any()->tab_is_pinned_item(*tab);
+        // Elytra: Closing a pinned item unloads it and keeps its row, so the shortcut does that.
+        auto unloads_instead = active_window_if_any()->elytra_sidebar().tab_is_pinned_item(*tab);
         if (tab->is_pinned() && from_keyboard && !unloads_instead) {
             active_window_if_any()->activate_first_unpinned_tab();
             return;
@@ -490,18 +494,8 @@ void Application::create_application_actions(PageOptions const& options)
             window->move_focus_between_chrome_and_page();
     });
 
-    // In the Elytra layout, Ctrl/Cmd+D pins the current tab, or unpins it, as in Arc. Bookmarking keeps the star in the
-    // address field and the Bookmarks menu.
-    m_toggle_pin_tab_action = make_action("&Pin Tab"sv, [this]() {
-        auto* window = active_window_if_any();
-        auto* tab = window ? window->current_tab() : nullptr;
-        if (!tab)
-            return;
-        if (tab->is_pinned())
-            window->unpin_tab(*tab);
-        else
-            window->pin_tab(*tab);
-    });
+    // Elytra:
+    m_toggle_pin_tab_action = create_elytra_toggle_pin_tab_action(*m_application_menu_owner);
 
     m_toggle_sidebar_action = make_action("Show Sidebar"sv, [this]() {
         if (auto* window = active_window_if_any())
@@ -902,11 +896,8 @@ void Application::update_vertical_tabs_action() const
 
     m_toggle_sidebar_action->setVisible(tab_settings.vertical_tabs_enabled);
 
-    auto is_elytra_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
-    m_toggle_pin_tab_action->setVisible(is_elytra_layout);
-    m_toggle_pin_tab_action->setShortcut(is_elytra_layout ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence());
-    auto* tab = window ? window->current_tab() : nullptr;
-    m_toggle_pin_tab_action->setText(tab && tab->is_pinned() ? "Un&pin Tab" : "&Pin Tab");
+    // Elytra:
+    update_elytra_toggle_pin_tab_action(*m_toggle_pin_tab_action, window);
 
     auto expanded = window ? window->is_sidebar_expanded() : tab_settings.vertical_tabs_expanded;
     m_toggle_sidebar_action->setText(expanded ? "Hide Sidebar" : "Show Sidebar");

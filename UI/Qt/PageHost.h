@@ -88,7 +88,7 @@ public:
     void synchronize_resize_with_remote_layer();
     // The page is dimmed under a page dialog by as much as the shown view says.
     void update_page_dim();
-    // The page layer and its dim have rounded corners, as where the page is an inset card. The radius is in logical
+    // Elytra: The page layer and its dim have rounded corners, as where the page is an inset card. The radius is in logical
     // pixels, and zero gives square corners.
     // NB: The corners are only rounded while the page layer shows the page. Qt paints the view with square corners.
     void set_corner_radius(qreal);
@@ -176,6 +176,8 @@ private:
 
     void* m_page_layer { nullptr };
     void* m_page_dim_layer { nullptr };
+    // Elytra:
+    void apply_corner_radius();
     qreal m_corner_radius { 0 };
     void* m_swipe_indicator_layer { nullptr };
     enum class SwipeIndicatorState : u8 {

@@ -1884,6 +1884,7 @@ void WindowToolbar::apply_contents_opacity()
     fade(*m_location_edit_container, m_contents_opacity);
 }
 
+// Elytra:
 bool WindowToolbar::location_edit_has_focus() const
 {
     return m_location_edit && m_location_edit->hasFocus();

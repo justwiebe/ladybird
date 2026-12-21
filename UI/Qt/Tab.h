@@ -21,6 +21,7 @@
 #include <LibWebCommon/Page/ScreenWakeLockState.h>
 #include <LibWebView/FileDownloader.h>
 #include <LibWebView/Settings.h>
+// Elytra:
 #include <LibWebView/SidebarStore.h>
 #include <LibWebView/SingleWordHostLookup.h>
 #include <LibWebView/TabPerformanceStats.h>
@@ -172,9 +173,9 @@ public:
     // BrowserWindow pins and unpins tabs, since it keeps each window's pinned tabs at the start of its strip.
     void set_pinned(bool);
 
-    // In the Elytra layout, a pinned tab shows one of the sidebar's Favorites or pinned items, which outlives it.
+    // Elytra: In the Elytra layout, a pinned tab shows one of the sidebar's Favorites or pinned items, which outlives
+    //         it. ElytraSidebar binds tabs to items.
     Optional<WebView::SidebarItemId> sidebar_item_id() const { return m_sidebar_item_id; }
-    // BrowserWindow binds tabs to items, and tells the session store.
     void set_sidebar_item_id(Optional<WebView::SidebarItemId> id) { m_sidebar_item_id = id; }
 
     bool url_is_hidden() const { return m_location_edit->url_is_hidden(); }
@@ -288,10 +289,6 @@ private:
     QMenu* m_select_dropdown { nullptr };
 
     QAction* m_pin_tab_action { nullptr };
-    QAction* m_favorite_tab_action { nullptr };
-    QMenu* m_move_to_folder_menu { nullptr };
-    QAction* m_back_to_pinned_url_action { nullptr };
-    QAction* m_set_pinned_url_action { nullptr };
     WebView::TabPerformanceStats m_performance_stats;
     Optional<Compositing::CompositorLayersDescription> m_compositor_layers;
 
@@ -300,6 +297,7 @@ private:
 
     bool m_window_is_closing { false };
     bool m_is_pinned { false };
+    // Elytra:
     Optional<WebView::SidebarItemId> m_sidebar_item_id;
 
     Optional<SessionTabId> m_session_tab_id;

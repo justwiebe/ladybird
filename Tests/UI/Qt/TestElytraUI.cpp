@@ -13,6 +13,7 @@
 #include <LibWebView/SidebarStore.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/WindowToolbar.h>
@@ -49,7 +50,7 @@ TEST_CASE(elytra_layout_pinned_items_outlive_their_tabs_and_show_in_every_window
     VERIFY(store.is_empty());
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
     window.activate_tab(2);
 
     // Pinning creates an item, which shows as a pinned tab at the start of the strip.
@@ -60,7 +61,7 @@ TEST_CASE(elytra_layout_pinned_items_outlive_their_tabs_and_show_in_every_window
     EXPECT(pinned->sidebar_item_id().has_value());
     auto item_id = *pinned->sidebar_item_id();
     EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned()), (Vector<WebView::SidebarItemId> { item_id }));
-    EXPECT(window.tab_is_pinned_item(*pinned));
+    EXPECT(window.elytra_sidebar().tab_is_pinned_item(*pinned));
 
     // Another window shows the item too, in a tab that waits to load.
     auto& other_window = Application::the().new_window({ URL::about_blank() });
@@ -70,20 +71,20 @@ TEST_CASE(elytra_layout_pinned_items_outlive_their_tabs_and_show_in_every_window
     EXPECT(!other_window.tab_at(0)->is_loaded());
 
     // As a Favorite, it moves into the grid, and back.
-    window.set_tab_favorite(*pinned, true);
+    window.elytra_sidebar().set_tab_favorite(*pinned, true);
     EXPECT(store.item(item_id)->is_favorite());
-    EXPECT(window.tab_is_favorite(*pinned));
-    window.set_tab_favorite(*pinned, false);
+    EXPECT(window.elytra_sidebar().tab_is_favorite(*pinned));
+    window.elytra_sidebar().set_tab_favorite(*pinned, false);
     EXPECT(!store.item(item_id)->is_favorite());
 
     // Dropping a Today tab above the divider pins it after the first item, and below unpins it again.
     auto* dropped = window.tab_at(2);
-    window.drop_tab_in_sidebar(*dropped, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = {}, .index = 1 });
+    window.elytra_sidebar().drop_tab_in_sidebar(*dropped, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = {}, .index = 1 });
     EXPECT_EQ(window.pinned_tab_count(), 2);
     EXPECT_EQ(window.tab_at(1), dropped);
     EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned()).size(), 2u);
     VERIFY(QTest::qWaitFor([&] { return other_window.pinned_tab_count() == 2; }));
-    window.drop_tab_in_sidebar(*dropped, { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = 0 });
+    window.elytra_sidebar().drop_tab_in_sidebar(*dropped, { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = 0 });
     EXPECT_EQ(window.pinned_tab_count(), 1);
     EXPECT(!dropped->sidebar_item_id().has_value());
     EXPECT_EQ(store.children_of(WebView::SidebarLocation::pinned()).size(), 1u);
@@ -117,13 +118,13 @@ TEST_CASE(elytra_layout_folders_hold_pinned_tabs)
     VERIFY(store.is_empty());
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
     auto folder_id = MUST(store.add_folder(WebView::SidebarLocation::pinned(), {}, "Folder"_string));
     Application::the().sidebar_items_changed();
 
     window.activate_tab(1);
     auto* tab = window.tab_at(1);
-    window.drop_tab_in_sidebar(*tab, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = folder_id, .index = 0 });
+    window.elytra_sidebar().drop_tab_in_sidebar(*tab, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = folder_id, .index = 0 });
     EXPECT(tab->is_pinned());
     EXPECT_EQ(store.item(*tab->sidebar_item_id())->parent_folder_id, folder_id);
 
@@ -144,7 +145,7 @@ TEST_CASE(elytra_sidebar_footer_holds_only_the_space_switcher)
 {
     set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto& window = Application::the().new_window({ URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
 
     auto& footer = window.toolbar().sidebar_footer();
     auto* column = window.findChild<QWidget*>("LadybirdVerticalTabBar");
@@ -181,7 +182,7 @@ TEST_CASE(elytra_sidebar_footer_holds_only_the_space_switcher)
 
     // The other layouts show the all-tabs and feedback buttons again.
     set_sidebar_layout(WebView::SidebarLayout::Classic);
-    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar().is_active(); }));
     EXPECT_EQ(all_tabs->isHidden(), !Application::settings().appearance().show_all_tabs_button);
     if (feedback)
         EXPECT_EQ(feedback->isHidden(), !Application::settings().config_variable_as_bool(WebView::ConfigVariableID::ShowFeedbackButton));
@@ -200,7 +201,7 @@ TEST_CASE(elytra_spaces_each_show_their_own_tabs)
     Application::the().sidebar_items_changed();
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
     auto& spaces = window.elytra_spaces();
     EXPECT_EQ(spaces.current_space_id(), personal);
 
@@ -210,7 +211,7 @@ TEST_CASE(elytra_spaces_each_show_their_own_tabs)
     EXPECT_EQ(store.item(*pinned->sidebar_item_id())->space_id, personal);
     auto* favorite = window.tab_at(1);
     window.pin_tab(*favorite);
-    window.set_tab_favorite(*favorite, true);
+    window.elytra_sidebar().set_tab_favorite(*favorite, true);
     window.activate_tab(2);
     auto* today = window.tab_at(2);
     EXPECT_EQ(spaces.space_of(*today), personal);
@@ -244,11 +245,11 @@ TEST_CASE(elytra_spaces_each_show_their_own_tabs)
 
     // In the other layouts, every tab is in the strip again.
     set_sidebar_layout(WebView::SidebarLayout::Classic);
-    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar().is_active(); }));
     EXPECT(spaces.hidden_tabs().is_empty());
     EXPECT(window.tab_index(work_tab) >= 0);
     set_sidebar_layout(WebView::SidebarLayout::Elytra);
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
     EXPECT(spaces.tab_is_hidden(*work_tab));
 
     window.close();
@@ -269,9 +270,9 @@ TEST_CASE(elytra_tabs_move_to_another_space)
     Application::the().sidebar_items_changed();
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
     auto& other_window = Application::the().new_window({ URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return other_window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return other_window.elytra_sidebar().is_active(); }));
     auto& spaces = window.elytra_spaces();
 
     // A Today tab moves alone, and leaves the strip. The current tab gives its place to another first.
@@ -321,7 +322,7 @@ TEST_CASE(elytra_deleting_a_space_closes_its_tabs)
     Application::the().sidebar_items_changed();
 
     auto& window = Application::the().new_window({ URL::about_blank(), URL::about_blank() });
-    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar_is_active(); }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
     auto& spaces = window.elytra_spaces();
     QPointer<Tab> first = window.tab_at(0);
     QPointer<Tab> second = window.tab_at(1);
