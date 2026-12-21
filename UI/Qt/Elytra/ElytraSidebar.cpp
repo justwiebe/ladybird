@@ -130,25 +130,27 @@ static Optional<ByteBuffer> favicon_png_of(QIcon const& icon)
     return png.release_value();
 }
 
+// The store remembers the item for the tab's session key, as written at once as a pin is, so that launch restore brings
+// the tab back showing it.
 void ElytraSidebar::bind_tab_to_sidebar_item(Tab& tab, Optional<WebView::SidebarItemId> item_id)
 {
     if (tab.sidebar_item_id() == item_id)
         return;
     tab.set_sidebar_item_id(item_id);
-    if (auto session_tab_id = tab.session_tab_id(); session_tab_id.has_value()) {
-        if (auto result = m_window.session().tab_sidebar_item_changed(*session_tab_id, item_id); result.is_error())
-            dbgln("Unable to record the tab's sidebar item in the session store: {}", result.error());
-    }
+    if (auto session_tab_id = tab.session_tab_id(); session_tab_id.has_value())
+        Application::sidebar_store().set_tab_item(*session_tab_id, item_id);
 }
 
 bool ElytraSidebar::restored_tab_has_item(RestoredSessionTab const& restored) const
 {
-    return restored.sidebar_item_id.has_value();
+    return shows_sidebar_items() && Application::sidebar_store().tab_item(restored.tab_id).has_value();
 }
 
 void ElytraSidebar::restore_item_of_tab(Tab& tab, RestoredSessionTab const& restored)
 {
-    tab.set_sidebar_item_id(restored.sidebar_item_id);
+    if (!shows_sidebar_items())
+        return;
+    tab.set_sidebar_item_id(Application::sidebar_store().tab_item(restored.tab_id));
 }
 
 // Pinning creates the tab's item, or moves the item it has. The other windows then show the change too.

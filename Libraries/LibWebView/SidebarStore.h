@@ -104,6 +104,9 @@ class WEBVIEW_API SidebarStore {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
+    // Migrates the store's own schema, and then takes the store's data out of the Sessions schema, where an earlier
+    // version of the store kept it (see take_tab_items_from_sessions_schema()).
+    // NB: Call this before the session store migrates its schema, which is then back at a version that it knows.
     static ErrorOr<Database::MigrationOutcome> migrate_schema(Database::Database&, Database::MigrationMode = Database::MigrationMode::Apply);
 
     static ErrorOr<NonnullOwnPtr<SidebarStore>> create(Database::Database&);
@@ -174,6 +177,9 @@ public:
     void set_window_space(SidebarSessionWindowKey, SidebarSpaceId);
     Optional<SidebarSpaceId> tab_space(SidebarSessionTabKey) const;
     void set_tab_space(SidebarSessionTabKey, SidebarSpaceId);
+    // Which Favorite or pinned item each tab of the session shows, so that launch restore brings the tab back showing it.
+    Optional<SidebarItemId> tab_item(SidebarSessionTabKey) const;
+    void set_tab_item(SidebarSessionTabKey, Optional<SidebarItemId>);
     // Forgets the windows and tabs that the session no longer has.
     void forget_session_keys_except(HashTable<SidebarSessionWindowKey> const& windows, HashTable<SidebarSessionTabKey> const& tabs);
 
@@ -195,7 +201,12 @@ private:
         Database::StatementID upsert_tab_space { 0 };
         Database::StatementID delete_tab_space { 0 };
         Database::StatementID list_tab_spaces { 0 };
+        Database::StatementID upsert_tab_item { 0 };
+        Database::StatementID delete_tab_item { 0 };
+        Database::StatementID list_tab_items { 0 };
     };
+
+    static ErrorOr<void> take_tab_items_from_sessions_schema(Database::Database&);
 
     SidebarStore() = default;
     SidebarStore(Database::Database&, Statements&&);
@@ -231,6 +242,7 @@ private:
     SidebarSpaceId m_last_used_space_id { 0 };
     HashMap<SidebarSessionWindowKey, SidebarSpaceId> m_window_spaces;
     HashMap<SidebarSessionTabKey, SidebarSpaceId> m_tab_spaces;
+    HashMap<SidebarSessionTabKey, SidebarItemId> m_tab_items;
 };
 
 }

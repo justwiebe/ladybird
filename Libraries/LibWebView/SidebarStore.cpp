@@ -7,9 +7,9 @@
 #include <AK/AnyOf.h>
 #include <AK/Array.h>
 #include <AK/CharacterTypes.h>
-#include <AK/StringBuilder.h>
 #include <AK/HashTable.h>
 #include <AK/QuickSort.h>
+#include <AK/StringBuilder.h>
 #include <LibDatabase/Database.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/SidebarStore.h>
@@ -19,6 +19,12 @@ namespace WebView {
 
 static constexpr u32 SIDEBAR_SCHEMA_BASELINE_VERSION = 1u;
 static constexpr u32 SIDEBAR_SCHEMA_SPACES_VERSION = 2u;
+static constexpr u32 SIDEBAR_SCHEMA_TAB_ITEMS_VERSION = 3u;
+
+// Before the store kept which item each tab shows, the session's tabs did, in a column that took the Sessions schema to
+// this version, past the version 14 that upstream's Sessions schema had then.
+static constexpr u32 SESSIONS_SCHEMA_WITH_TAB_ITEMS_VERSION = 15u;
+static constexpr u32 SESSIONS_SCHEMA_WITHOUT_TAB_ITEMS_VERSION = 14u;
 
 // NB: The database has no NULL for these, so these stand for none: Every ID is positive.
 static constexpr i64 NO_SPACE = 0;
@@ -106,9 +112,52 @@ ErrorOr<Database::MigrationOutcome> SidebarStore::migrate_schema(Database::Datab
                 INSERT OR IGNORE INTO SidebarSpaces (id, name, icon, color, space_order) VALUES (1, 'Personal', '', 'neutral', 0);
             )#"sv,
         },
+        // Which item each tab of the session shows, by the session store's key for the tab.
+        {
+            .version = SIDEBAR_SCHEMA_TAB_ITEMS_VERSION,
+            .sql = R"#(
+                CREATE TABLE IF NOT EXISTS SidebarTabItems (
+                    session_tab_id INTEGER PRIMARY KEY,
+                    item_id INTEGER NOT NULL
+                );
+            )#"sv,
+        },
     });
 
-    return database.migrate("Sidebar"sv, migrations, mode);
+    auto outcome = TRY(database.migrate("Sidebar"sv, migrations, mode));
+    if (outcome == Database::MigrationOutcome::Success && mode == Database::MigrationMode::Apply)
+        TRY(take_tab_items_from_sessions_schema(database));
+    return outcome;
+}
+
+// The session's tabs used to name their items in a column of their own, SessionTabs.sidebar_item_id, which took the
+// Sessions schema to version 15. The items move into the store's own table, and the column goes, which puts the Sessions
+// schema back at upstream's version 14, so that upstream's own version 15 can follow it.
+// NB: Upstream's later versions never add this column, so a Sessions schema at version 15 with it is the store's own.
+ErrorOr<void> SidebarStore::take_tab_items_from_sessions_schema(Database::Database& database)
+{
+    if (TRY(database.schema_version("Sessions"sv)) != SESSIONS_SCHEMA_WITH_TAB_ITEMS_VERSION)
+        return {};
+
+    auto has_column_statement = TRY(database.prepare_statement("SELECT 1 FROM pragma_table_info('SessionTabs') WHERE name = 'sidebar_item_id';"sv));
+    bool has_column = false;
+    TRY(database.try_execute_statement(has_column_statement, [&](auto) -> ErrorOr<void> {
+        has_column = true;
+        return {};
+    }));
+    if (!has_column)
+        return {};
+
+    return database.transaction([&]() -> ErrorOr<void> {
+        TRY(database.execute_raw(ByteString::formatted(R"#(
+            INSERT OR REPLACE INTO SidebarTabItems (session_tab_id, item_id)
+                SELECT id, sidebar_item_id FROM SessionTabs WHERE sidebar_item_id > 0;
+            ALTER TABLE SessionTabs DROP COLUMN sidebar_item_id;
+            UPDATE SchemaVersions SET version = {} WHERE store = 'Sessions';
+        )#",
+            SESSIONS_SCHEMA_WITHOUT_TAB_ITEMS_VERSION)));
+        return {};
+    });
 }
 
 ErrorOr<NonnullOwnPtr<SidebarStore>> SidebarStore::create(Database::Database& database)
@@ -165,6 +214,13 @@ ErrorOr<NonnullOwnPtr<SidebarStore>> SidebarStore::create(Database::Database& da
     )#"sv));
     statements.delete_tab_space = TRY(database.prepare_statement("DELETE FROM SidebarTabSpaces WHERE session_tab_id = ?;"sv));
     statements.list_tab_spaces = TRY(database.prepare_statement("SELECT session_tab_id, space_id FROM SidebarTabSpaces;"sv));
+
+    statements.upsert_tab_item = TRY(database.prepare_statement(R"#(
+        INSERT INTO SidebarTabItems (session_tab_id, item_id) VALUES (?, ?)
+        ON CONFLICT(session_tab_id) DO UPDATE SET item_id = excluded.item_id;
+    )#"sv));
+    statements.delete_tab_item = TRY(database.prepare_statement("DELETE FROM SidebarTabItems WHERE session_tab_id = ?;"sv));
+    statements.list_tab_items = TRY(database.prepare_statement("SELECT session_tab_id, item_id FROM SidebarTabItems;"sv));
 
     auto store = adopt_own(*new SidebarStore { database, move(statements) });
     store->load_spaces();
@@ -244,6 +300,12 @@ void SidebarStore::load_session_spaces()
         m_statements.list_tab_spaces,
         [&](auto statement_id) -> ErrorOr<void> {
             m_tab_spaces.set(m_database->result_column<i64>(statement_id, 0), m_database->result_column<i64>(statement_id, 1));
+            return {};
+        });
+    m_database->execute_statement(
+        m_statements.list_tab_items,
+        [&](auto statement_id) -> ErrorOr<void> {
+            m_tab_items.set(m_database->result_column<i64>(statement_id, 0), m_database->result_column<i64>(statement_id, 1));
             return {};
         });
 }
@@ -753,6 +815,27 @@ void SidebarStore::set_tab_space(SidebarSessionTabKey tab, SidebarSpaceId space_
     warn_of_store_write_failure("sidebar"sv, s_has_warned_of_write_failure, result);
 }
 
+Optional<SidebarItemId> SidebarStore::tab_item(SidebarSessionTabKey tab) const
+{
+    return m_tab_items.get(tab).copy();
+}
+
+void SidebarStore::set_tab_item(SidebarSessionTabKey tab, Optional<SidebarItemId> item_id)
+{
+    if (m_tab_items.get(tab).copy() == item_id)
+        return;
+    if (item_id.has_value())
+        m_tab_items.set(tab, *item_id);
+    else
+        m_tab_items.remove(tab);
+    if (!m_database)
+        return;
+    auto result = item_id.has_value()
+        ? m_database->try_execute_statement(m_statements.upsert_tab_item, {}, tab, *item_id)
+        : m_database->try_execute_statement(m_statements.delete_tab_item, {}, tab);
+    warn_of_store_write_failure("sidebar"sv, s_has_warned_of_write_failure, result);
+}
+
 void SidebarStore::forget_session_keys_except(HashTable<SidebarSessionWindowKey> const& windows, HashTable<SidebarSessionTabKey> const& tabs)
 {
     Vector<SidebarSessionWindowKey> gone_windows;
@@ -765,18 +848,27 @@ void SidebarStore::forget_session_keys_except(HashTable<SidebarSessionWindowKey>
         if (!tabs.contains(entry.key))
             gone_tabs.append(entry.key);
     }
+    Vector<SidebarSessionTabKey> gone_tab_items;
+    for (auto const& entry : m_tab_items) {
+        if (!tabs.contains(entry.key))
+            gone_tab_items.append(entry.key);
+    }
     for (auto window : gone_windows)
         m_window_spaces.remove(window);
     for (auto tab : gone_tabs)
         m_tab_spaces.remove(tab);
+    for (auto tab : gone_tab_items)
+        m_tab_items.remove(tab);
 
-    if (!m_database || (gone_windows.is_empty() && gone_tabs.is_empty()))
+    if (!m_database || (gone_windows.is_empty() && gone_tabs.is_empty() && gone_tab_items.is_empty()))
         return;
     auto result = m_database->transaction([&]() -> ErrorOr<void> {
         for (auto window : gone_windows)
             TRY(m_database->try_execute_statement(m_statements.delete_window_space, {}, window));
         for (auto tab : gone_tabs)
             TRY(m_database->try_execute_statement(m_statements.delete_tab_space, {}, tab));
+        for (auto tab : gone_tab_items)
+            TRY(m_database->try_execute_statement(m_statements.delete_tab_item, {}, tab));
         return {};
     });
     warn_of_store_delete_failure("sidebar"sv, result);

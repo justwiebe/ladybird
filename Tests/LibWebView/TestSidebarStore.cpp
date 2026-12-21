@@ -445,7 +445,7 @@ TEST_CASE(a_version_1_database_migrates_to_spaces)
     MUST(database->execute_raw("INSERT INTO SidebarItems (id, space_id, kind, title, home_url, item_order) VALUES (1, 1, 0, 'Docs', 'https://docs.example/', 0), (2, 0, 0, 'Mail', 'https://mail.example/', 0), (3, 7, 0, 'Lost', 'https://lost.example/', 0);"sv));
 
     auto store = create_store(database);
-    EXPECT_EQ(MUST(database->schema_version("Sidebar"sv)), Optional<u32> { 2u });
+    EXPECT_EQ(MUST(database->schema_version("Sidebar"sv)), Optional<u32> { 3u });
     EXPECT_EQ(store->spaces().size(), 1u);
     EXPECT_EQ(store->first_space_id(), WebView::DEFAULT_SIDEBAR_SPACE_ID);
     EXPECT_EQ(store->item(1)->space_id, WebView::DEFAULT_SIDEBAR_SPACE_ID);
@@ -453,4 +453,64 @@ TEST_CASE(a_version_1_database_migrates_to_spaces)
     // An item of a space that is gone joins the first space.
     EXPECT_EQ(store->item(3)->space_id, WebView::DEFAULT_SIDEBAR_SPACE_ID);
     EXPECT_EQ(store->children_of(SidebarLocation::pinned()), (Vector<SidebarItemId> { 1, 3 }));
+}
+
+TEST_CASE(tabs_keep_their_items)
+{
+    auto database = create_database();
+    {
+        auto store = create_store(database);
+        store->set_tab_item(100, 7);
+        store->set_tab_item(101, 8);
+        store->set_tab_item(102, 9);
+        store->set_tab_item(102, {});
+    }
+
+    auto store = create_store(database);
+    EXPECT_EQ(store->tab_item(100), 7);
+    EXPECT_EQ(store->tab_item(101), 8);
+    EXPECT(!store->tab_item(102).has_value());
+
+    // The tabs that the session no longer has are forgotten.
+    HashTable<WebView::SidebarSessionWindowKey> windows;
+    HashTable<WebView::SidebarSessionTabKey> tabs;
+    tabs.set(100);
+    store->forget_session_keys_except(windows, tabs);
+    EXPECT(!store->tab_item(101).has_value());
+
+    auto reopened = create_store(database);
+    EXPECT_EQ(reopened->tab_item(100), 7);
+    EXPECT(!reopened->tab_item(101).has_value());
+}
+
+// The items that tabs showed used to be a column of the session's tabs, at version 15 of the Sessions schema. They move
+// into the store's own table, and the Sessions schema goes back to version 14.
+TEST_CASE(tab_items_move_out_of_the_sessions_schema)
+{
+    auto database = create_database();
+    auto sessions = to_array<Database::Migration>({
+        { .version = 15, .sql = "CREATE TABLE SessionTabs (id INTEGER PRIMARY KEY, active_url TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, sidebar_item_id INTEGER NOT NULL DEFAULT 0);"sv },
+    });
+    EXPECT_EQ(MUST(database->migrate("Sessions"sv, sessions)), Database::MigrationOutcome::Success);
+    MUST(database->execute_raw("INSERT INTO SessionTabs (id, active_url, pinned, sidebar_item_id) VALUES (1, 'https://a.example/', 1, 42), (2, 'https://b.example/', 1, 0), (3, 'https://c.example/', 0, 0);"sv));
+
+    auto store = create_store(database);
+    EXPECT_EQ(MUST(database->schema_version("Sessions"sv)), Optional<u32> { 14u });
+    EXPECT_EQ(store->tab_item(1), 42);
+    EXPECT(!store->tab_item(2).has_value());
+    EXPECT(!store->tab_item(3).has_value());
+
+    // The column is gone, and the rest of the session's tabs stay.
+    size_t columns = 0;
+    auto count_columns = MUST(database->prepare_statement("SELECT name FROM pragma_table_info('SessionTabs');"sv));
+    MUST(database->try_execute_statement(count_columns, [&](auto) -> ErrorOr<void> {
+        ++columns;
+        return {};
+    }));
+    EXPECT_EQ(columns, 3u);
+
+    // A Sessions schema that has gone on past version 15 without the column is left as it is.
+    MUST(database->execute_raw("UPDATE SchemaVersions SET version = 15 WHERE store = 'Sessions';"sv));
+    EXPECT_EQ(MUST(SidebarStore::migrate_schema(database)), Database::MigrationOutcome::Success);
+    EXPECT_EQ(MUST(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
 }

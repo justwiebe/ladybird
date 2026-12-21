@@ -1448,10 +1448,12 @@ void Application::create_session_store(ByteString const& data_directory, bool pe
 
         // Fall back without modifying the existing Sessions database.
         auto session_database = TRY(Database::Database::create(data_directory, "Sessions"sv, { .foreign_keys = Database::Database::ForeignKeys::Yes }));
+        // Elytra: The Elytra layout's Favorites and pinned items live beside the session, whose tabs show them.
+        auto elytra_sidebar_schema = migrate_elytra_sidebar_schema(session_database);
         if (TRY(SessionStore::migrate_schema(session_database)) != Database::MigrationOutcome::Success)
             return Error::from_string_literal("Sessions database was created by a newer Ladybird version");
-        // Elytra: The Elytra layout's Favorites and pinned items live beside the session, whose tabs show them.
-        m_sidebar_store = create_elytra_sidebar_store(session_database, migrate_elytra_sidebar_schema(session_database));
+        // Elytra:
+        m_sidebar_store = create_elytra_sidebar_store(session_database, elytra_sidebar_schema);
         return SessionStore::create(session_database, launch_restore_policy());
     }();
     // Elytra:

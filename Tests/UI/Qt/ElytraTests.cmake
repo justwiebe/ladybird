@@ -1,4 +1,6 @@
 # The Elytra layout's own tests, kept apart from the upstream lists so that merges from upstream don't touch them.
+target_sources(TestUIQt PRIVATE TestElytraSessionSchema.cpp)
+
 # Like TestBrowserUI, TestElytraUI runs the browser itself, on the offscreen platform, where TestBrowserUI does.
 if (TARGET TestBrowserUI)
     ladybird_test("TestElytraUI.cpp" UI/Qt CUSTOM_MAIN LibMain LIBS ladybird_impl)

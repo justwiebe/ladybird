@@ -32,7 +32,6 @@ static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_VERSION = 11u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_ROOTS_VERSION = 12u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_AGAIN_VERSION = 13u;
 static constexpr u32 SESSIONS_SCHEMA_LOCAL_FILE_CONTENT_FROM_ORIGIN_VERSION = 14u;
-static constexpr u32 SESSIONS_SCHEMA_SIDEBAR_ITEM_VERSION = 15u;
 
 // After this many unclean exits in a row, launch restore stops, so a session that crashes the browser doesn't restore
 // into the same crash every time.
@@ -336,13 +335,6 @@ ErrorOr<Database::MigrationOutcome> SessionStore::PersistedStorage::migrate_sche
                 WHERE url LIKE 'file:%' AND (origin_kind IN (2, 4) OR (origin_kind = 3 AND origin_scheme IN ('file', 'resource')));
             )#"sv,
         },
-        // The Elytra layout's pinned items and Favorites outlive their tabs, which name the item they show. 0 is none.
-        {
-            .version = SESSIONS_SCHEMA_SIDEBAR_ITEM_VERSION,
-            .sql = R"#(
-                ALTER TABLE SessionTabs ADD COLUMN sidebar_item_id INTEGER NOT NULL DEFAULT 0;
-            )#"sv,
-        },
     });
 
     return database.migrate("Sessions"sv, migrations, mode);
@@ -362,8 +354,8 @@ ErrorOr<SessionStore::PersistedStorage> SessionStore::PersistedStorage::create(D
     statements.insert_session = TRY(database.prepare_statement("INSERT INTO Sessions (id, kind, closed_time, close_sequence, source_window_id, source_tab_index, origin, active_tab_index) VALUES (:id, :kind, :closed_time, :close_sequence, :source_window_id, :source_tab_index, :origin, :active_tab_index);"sv));
     statements.insert_tab = TRY(database.prepare_statement("INSERT INTO SessionTabs (id, session_id, tab_ordinal, active_url, current_used_step_index) VALUES (:id, :session_id, :tab_ordinal, :active_url, :current_used_step_index);"sv));
     statements.insert_tab_if_missing = TRY(database.prepare_statement("INSERT OR IGNORE INTO SessionTabs (id, session_id, tab_ordinal, active_url, current_used_step_index) VALUES (:id, :session_id, :tab_ordinal, :active_url, :current_used_step_index);"sv));
-    statements.update_tab_row = TRY(database.prepare_statement("UPDATE SessionTabs SET active_url = :active_url, current_used_step_index = :current_used_step_index, pinned = :pinned, sidebar_item_id = :sidebar_item_id WHERE id = :id;"sv));
-    statements.update_tab_placement = TRY(database.prepare_statement("UPDATE SessionTabs SET session_id = :session_id, tab_ordinal = :tab_ordinal, pinned = :pinned, sidebar_item_id = :sidebar_item_id WHERE id = :id;"sv));
+    statements.update_tab_row = TRY(database.prepare_statement("UPDATE SessionTabs SET active_url = :active_url, current_used_step_index = :current_used_step_index, pinned = :pinned WHERE id = :id;"sv));
+    statements.update_tab_placement = TRY(database.prepare_statement("UPDATE SessionTabs SET session_id = :session_id, tab_ordinal = :tab_ordinal, pinned = :pinned WHERE id = :id;"sv));
     statements.update_tab_parent = TRY(database.prepare_statement("UPDATE SessionTabs SET session_id = :session_id, tab_ordinal = :tab_ordinal WHERE id = :id;"sv));
     statements.update_session_closed = TRY(database.prepare_statement("UPDATE Sessions SET kind = :kind, closed_time = :closed_time, close_sequence = :close_sequence, source_window_id = :source_window_id, source_tab_index = :source_tab_index, origin = :origin, active_tab_index = :active_tab_index, restore_at_launch = :restore_at_launch WHERE id = :id;"sv));
     statements.update_session_metadata = TRY(database.prepare_statement("UPDATE Sessions SET active_tab_index = :active_tab_index, activation_sequence = :activation_sequence WHERE id = :id;"sv));
@@ -380,7 +372,7 @@ ErrorOr<SessionStore::PersistedStorage> SessionStore::PersistedStorage::create(D
     statements.select_max_tab_id = TRY(database.prepare_statement("SELECT MAX(id) AS maximum_id FROM SessionTabs;"sv));
     statements.select_max_close_sequence = TRY(database.prepare_statement("SELECT MAX(close_sequence) AS maximum_id FROM Sessions;"sv));
     statements.select_closed_sessions = TRY(database.prepare_statement("SELECT id, closed_time, close_sequence, source_window_id, source_tab_index, origin, active_tab_index, x, y, width, height, maximized FROM Sessions WHERE kind = :kind ORDER BY close_sequence DESC, closed_time DESC, id DESC LIMIT :max_units;"sv));
-    statements.select_session_tabs = TRY(database.prepare_statement("SELECT id, tab_ordinal, active_url, current_used_step_index, pinned, sidebar_item_id FROM SessionTabs WHERE session_id = :session_id ORDER BY tab_ordinal;"sv));
+    statements.select_session_tabs = TRY(database.prepare_statement("SELECT id, tab_ordinal, active_url, current_used_step_index, pinned FROM SessionTabs WHERE session_id = :session_id ORDER BY tab_ordinal;"sv));
     statements.select_max_activation_sequence = TRY(database.prepare_statement("SELECT MAX(activation_sequence) AS maximum_id FROM Sessions;"sv));
     statements.update_session_geometry = TRY(database.prepare_statement("UPDATE Sessions SET x = :x, y = :y, width = :width, height = :height, maximized = :maximized WHERE id = :id;"sv));
     statements.select_open_sessions = TRY(database.prepare_statement("SELECT id, active_tab_index, activation_sequence, x, y, width, height, maximized FROM Sessions WHERE kind = :open_window_kind ORDER BY activation_sequence, id;"sv));
@@ -482,21 +474,6 @@ void SessionStore::TransientStorage::set_tab_state(SessionTabId tab_id, Optional
     tab->value.history = move(history);
     tab->value.current_used_step_index = tab->value.history.has_value() ? tab->value.history->current_used_step_index : 0;
     tab->value.dirty = dirty;
-}
-
-bool SessionStore::TransientStorage::set_tab_sidebar_item(SessionTabId tab_id, Optional<WebView::SidebarItemId> sidebar_item_id)
-{
-    auto tab = m_tabs.find(tab_id);
-    if (tab == m_tabs.end())
-        return false;
-    if (tab->value.sidebar_item_id == sidebar_item_id)
-        return true;
-
-    tab->value.sidebar_item_id = sidebar_item_id;
-    // The item goes out with the window's tab order, as the pin does.
-    if (auto window = m_windows.find(tab->value.window_id); window != m_windows.end())
-        window->value.metadata_dirty = true;
-    return true;
 }
 
 bool SessionStore::TransientStorage::set_tab_pinned(SessionTabId tab_id, bool pinned)
@@ -736,7 +713,6 @@ ErrorOr<void> SessionStore::PersistedStorage::apply_tab_row_write(TabWrite const
         TRY(bind("active_url"sv, persistable_active_url(write.url)));
         TRY(bind("current_used_step_index"sv, write.current_used_step_index));
         TRY(bind("pinned"sv, i64 { write.pinned ? 1 : 0 }));
-        TRY(bind("sidebar_item_id"sv, write.sidebar_item_id.value_or(0)));
         TRY(bind("id"sv, write.id));
         return {};
     }));
@@ -751,7 +727,6 @@ ErrorOr<void> SessionStore::PersistedStorage::apply_window_metadata(WindowMetada
             TRY(bind("session_id"sv, write.id));
             TRY(bind("tab_ordinal"sv, tab_ordinal));
             TRY(bind("pinned"sv, i64 { write.pinned_tabs.contains(tab_id) ? 1 : 0 }));
-            TRY(bind("sidebar_item_id"sv, write.sidebar_item_ids.get(tab_id).value_or(0)));
             TRY(bind("id"sv, tab_id));
             return {};
         }));
@@ -1012,7 +987,6 @@ ErrorOr<Vector<SessionStore::RecoveredTab>> SessionStore::PersistedStorage::read
                     .url = url.release_value(),
                     .current_used_step_index = TRY(row.read_integer<size_t>("current_used_step_index"sv)),
                     .pinned = TRY(row.read_integer<i64>("pinned"sv)) != 0,
-                    .sidebar_item_id = TRY(row.read_integer<i64>("sidebar_item_id"sv)),
                 };
             }();
             if (tab.is_error())
@@ -1715,12 +1689,9 @@ ErrorOr<void> SessionStore::run_startup_recovery(UnixDateTime recovered_at, Sess
         m_transient_storage.open_window(window.id);
         RestoredSessionWindow restored { .window_id = window.id, .tabs = {}, .active_tab_index = window.active_tab_index, .geometry = window.geometry };
         for (auto& tab : window.tabs) {
-            Optional<WebView::SidebarItemId> sidebar_item_id;
-            if (tab.sidebar_item_id > 0)
-                sidebar_item_id = tab.sidebar_item_id;
-            restored.tabs.append({ .tab_id = tab.id, .url = tab.url, .pinned = tab.pinned, .sidebar_item_id = sidebar_item_id });
+            restored.tabs.append({ .tab_id = tab.id, .url = tab.url, .pinned = tab.pinned });
             (void)m_transient_storage.open_tab(window.id, tab.id,
-                OpenTab { .window_id = window.id, .url = move(tab.url), .current_used_step_index = tab.current_used_step_index, .history = {}, .dirty = false, .pinned = tab.pinned, .sidebar_item_id = sidebar_item_id });
+                OpenTab { .window_id = window.id, .url = move(tab.url), .current_used_step_index = tab.current_used_step_index, .history = {}, .dirty = false, .pinned = tab.pinned });
         }
         if (auto active_tab_index = index_as_size(window.active_tab_index); active_tab_index.has_value() && *active_tab_index < restored.tabs.size())
             m_transient_storage.set_active_tab(restored.tabs[*active_tab_index].tab_id);
@@ -1738,13 +1709,10 @@ ErrorOr<void> SessionStore::run_startup_recovery(UnixDateTime recovered_at, Sess
 
 SessionStore::WindowMetadataWrite SessionStore::window_metadata_write(SessionWindowId window_id, OpenWindow const& window) const
 {
-    WindowMetadataWrite write { .id = window_id, .tabs_in_order = window.tabs, .pinned_tabs = {}, .sidebar_item_ids = {}, .active_tab_index = 0, .activation_sequence = window.activation_sequence, .geometry = window.geometry };
+    WindowMetadataWrite write { .id = window_id, .tabs_in_order = window.tabs, .pinned_tabs = {}, .active_tab_index = 0, .activation_sequence = window.activation_sequence, .geometry = window.geometry };
     for (auto tab_id : window.tabs) {
-        auto const* tab = m_transient_storage.find_tab(tab_id);
-        if (tab && tab->pinned)
+        if (auto const* tab = m_transient_storage.find_tab(tab_id); tab && tab->pinned)
             write.pinned_tabs.set(tab_id);
-        if (tab && tab->sidebar_item_id.has_value())
-            write.sidebar_item_ids.set(tab_id, *tab->sidebar_item_id);
     }
     // Pending closes' rows still live in this window's unit; they keep trailing ordinals until
     // their retry demotes or discards them.
@@ -1754,8 +1722,6 @@ SessionStore::WindowMetadataWrite SessionStore::window_metadata_write(SessionWin
         write.tabs_in_order.append(pending.tab_id);
         if (pending.tab.pinned)
             write.pinned_tabs.set(pending.tab_id);
-        if (pending.tab.sidebar_item_id.has_value())
-            write.sidebar_item_ids.set(pending.tab_id, *pending.tab.sidebar_item_id);
     }
     write.active_tab_index = index_as_i64(window.tabs.find_first_index(window.active_tab).value_or(0));
     return write;
@@ -1773,15 +1739,13 @@ Optional<SessionStore::WindowMetadataWrite> SessionStore::remaining_window_write
     for (auto const& pending : m_pending_window_closes) {
         if (pending.window_id != window_id)
             continue;
-        WindowMetadataWrite write { .id = window_id, .tabs_in_order = {}, .pinned_tabs = {}, .sidebar_item_ids = {}, .active_tab_index = 0, .activation_sequence = pending.activation_sequence, .geometry = {} };
+        WindowMetadataWrite write { .id = window_id, .tabs_in_order = {}, .pinned_tabs = {}, .active_tab_index = 0, .activation_sequence = pending.activation_sequence, .geometry = {} };
         for (auto const& member : pending.members) {
             if (member.tab_id == closing_tab)
                 continue;
             write.tabs_in_order.append(member.tab_id);
             if (member.tab.pinned)
                 write.pinned_tabs.set(member.tab_id);
-            if (member.tab.sidebar_item_id.has_value())
-                write.sidebar_item_ids.set(member.tab_id, *member.tab.sidebar_item_id);
         }
         for (auto const& tab_pending : m_pending_tab_closes) {
             if (tab_pending.tab.window_id != window_id || tab_pending.tab_id == closing_tab || write.tabs_in_order.contains_slow(tab_pending.tab_id))
@@ -1789,8 +1753,6 @@ Optional<SessionStore::WindowMetadataWrite> SessionStore::remaining_window_write
             write.tabs_in_order.append(tab_pending.tab_id);
             if (tab_pending.tab.pinned)
                 write.pinned_tabs.set(tab_pending.tab_id);
-            if (tab_pending.tab.sidebar_item_id.has_value())
-                write.sidebar_item_ids.set(tab_pending.tab_id, *tab_pending.tab.sidebar_item_id);
         }
         auto last_index = write.tabs_in_order.is_empty() ? 0 : index_as_i64(write.tabs_in_order.size() - 1);
         write.active_tab_index = min(pending.active_tab_index, last_index);
@@ -1811,7 +1773,6 @@ SessionStore::TabWrite SessionStore::tab_write_for(SessionTabId tab_id, OpenTab 
         .snapshot_disposition = SnapshotDisposition::Preserve,
         .snapshot = nullptr,
         .pinned = tab.pinned,
-        .sidebar_item_id = tab.sidebar_item_id,
     };
     if (tab.dirty) {
         if (is_storable(tab.history)) {
@@ -2018,13 +1979,6 @@ void SessionStore::tab_order_changed(TabOrderChanged changed)
 ErrorOr<void> SessionStore::tab_pinned_changed(SessionTabId tab_id, bool pinned)
 {
     if (!m_transient_storage.set_tab_pinned(tab_id, pinned))
-        return {};
-    return drain_window_metadata();
-}
-
-ErrorOr<void> SessionStore::tab_sidebar_item_changed(SessionTabId tab_id, Optional<WebView::SidebarItemId> sidebar_item_id)
-{
-    if (!m_transient_storage.set_tab_sidebar_item(tab_id, sidebar_item_id))
         return {};
     return drain_window_metadata();
 }
