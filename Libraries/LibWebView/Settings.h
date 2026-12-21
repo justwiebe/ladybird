@@ -21,6 +21,8 @@
 #include <LibWebCommon/HTML/AutoplayPolicy.h>
 #include <LibWebCommon/Permissions/Permissions.h>
 #include <LibWebCommon/WebView/BrowsingBehavior.h>
+// Elytra:
+#include <LibWebView/ElytraSettings.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/Options.h>
 #include <LibWebView/SearchEngine.h>
@@ -108,14 +110,6 @@ enum class VerticalTabsPosition : u8 {
     Right,
 };
 
-// The Elytra layout is a preset of the sidebar's settings: tabs and everything else in a sidebar on the left that peeks
-// open on hover while collapsed, and which collapses out of sight rather than to a rail. The page sits in it as an inset
-// card.
-enum class SidebarLayout : u8 {
-    Classic,
-    Elytra,
-};
-
 enum class HorizontalTabMinWidthPreset : u8 {
     Small,
     Medium,
@@ -131,8 +125,8 @@ struct TabSettings {
     // With vertical tabs, the open sidebar also holds the navigation buttons, the address field and the toolbar's other
     // buttons, and there is no toolbar row. The sidebar is then always on the left.
     bool everything_in_sidebar { false };
-    // The Elytra layout implies vertical tabs on the left, everything in the sidebar and expanding on hover, which the
-    // settings take on whenever it is set (see Settings::set_tab_settings()).
+    // Elytra: The Elytra layout implies vertical tabs on the left, everything in the sidebar and expanding on hover,
+    //         which the settings take on whenever it is set (see apply_elytra_sidebar_layout()).
     SidebarLayout sidebar_layout { SidebarLayout::Classic };
     Optional<u16> vertical_tabs_expanded_width;
     Optional<u16> extension_side_panel_width;

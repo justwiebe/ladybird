@@ -119,7 +119,6 @@ set(SOURCES
     SessionHistory.cpp
     SessionHistoryTraversalQueue.cpp
     Settings.cpp
-    SidebarStore.cpp
     SiteCompatibility.cpp
     IndexedDBRegistry.cpp
     IndexedDBStore.cpp
@@ -156,7 +155,7 @@ set(SOURCES
     WorkerAgentManager.cpp
 )
 # Elytra:
-list(APPEND SOURCES WebUI/ElytraSpacesSettings.cpp)
+include(Elytra.cmake)
 
 if (APPLE)
     list(APPEND SOURCES

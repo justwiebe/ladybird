@@ -22,6 +22,8 @@
 #include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
+// Elytra:
+#include <LibWebView/ElytraSettings.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/Utilities.h>
 
@@ -69,7 +71,6 @@ static constexpr auto VERTICAL_TABS_POSITION_KEY = "verticalTabsPosition"sv;
 static constexpr auto EXTENSION_SIDE_PANEL_WIDTH_KEY = "extensionSidePanelWidth"sv;
 static constexpr auto VERTICAL_TABS_EXPANDED_WIDTH_KEY = "verticalTabsExpandedWidth"sv;
 static constexpr auto EVERYTHING_IN_SIDEBAR_KEY = "everythingInSidebar"sv;
-static constexpr auto SIDEBAR_LAYOUT_KEY = "sidebarLayout"sv;
 static constexpr auto DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY = "discardHiddenTabsAfterMinutes"sv;
 static constexpr auto TAB_PROCESSES_KEY = "tabProcesses"sv;
 static constexpr auto KEEP_SPARE_WEB_CONTENT_PROCESS_KEY = "keepSpareWebContentProcess"sv;
@@ -423,41 +424,6 @@ static constexpr Optional<VerticalTabsPosition> vertical_tabs_position_from_stri
     if (position == "right"sv)
         return VerticalTabsPosition::Right;
     return {};
-}
-
-static constexpr StringView sidebar_layout_to_string(SidebarLayout layout)
-{
-    switch (layout) {
-    case SidebarLayout::Classic:
-        return "classic"sv;
-    case SidebarLayout::Elytra:
-        return "elytra"sv;
-    }
-    VERIFY_NOT_REACHED();
-}
-
-static constexpr Optional<SidebarLayout> sidebar_layout_from_string(StringView layout)
-{
-    if (layout == "classic"sv)
-        return SidebarLayout::Classic;
-    // NB: Settings saved before the layout was named Elytra call it "arc".
-    if (layout == "elytra"sv || layout == "arc"sv)
-        return SidebarLayout::Elytra;
-    return {};
-}
-
-// The Elytra layout is made of the sidebar settings it implies, so that everything that reads them follows it.
-// Everything in the sidebar is no longer a layout of its own, so settings saved with it get the Elytra layout instead.
-static void apply_sidebar_layout(TabSettings& tab_settings)
-{
-    if (tab_settings.vertical_tabs_enabled && tab_settings.everything_in_sidebar)
-        tab_settings.sidebar_layout = SidebarLayout::Elytra;
-    if (tab_settings.sidebar_layout != SidebarLayout::Elytra)
-        return;
-    tab_settings.vertical_tabs_enabled = true;
-    tab_settings.everything_in_sidebar = true;
-    tab_settings.vertical_tabs_expand_on_hover = true;
-    tab_settings.vertical_tabs_position = VerticalTabsPosition::Left;
 }
 
 static constexpr StringView tab_processes_to_string(TabProcesses tab_processes)
@@ -887,9 +853,8 @@ void Settings::reset_to_defaults()
 {
     static_cast<SettingsData&>(*this) = SettingsData();
 
-    // Elytra: New profiles start in the Elytra layout. Settings saved with their own tab settings keep their layout.
-    m_tab_settings.sidebar_layout = SidebarLayout::Elytra;
-    apply_sidebar_layout(m_tab_settings);
+    // Elytra: New profiles start in the Elytra layout.
+    reset_elytra_tab_settings(m_tab_settings);
 
     m_new_tab_page_url = default_new_tab_page_url();
     m_languages = Web::default_preferred_languages();
@@ -1001,7 +966,8 @@ JsonValue Settings::serialize_json() const
     if (m_tab_settings.extension_side_panel_width.has_value())
         tab_settings.set(EXTENSION_SIDE_PANEL_WIDTH_KEY, *m_tab_settings.extension_side_panel_width);
     tab_settings.set(EVERYTHING_IN_SIDEBAR_KEY, m_tab_settings.everything_in_sidebar);
-    tab_settings.set(SIDEBAR_LAYOUT_KEY, sidebar_layout_to_string(m_tab_settings.sidebar_layout));
+    // Elytra:
+    serialize_elytra_tab_settings(tab_settings, m_tab_settings);
     tab_settings.set(DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY, m_tab_settings.discard_hidden_tabs_after_minutes);
     tab_settings.set(TAB_PROCESSES_KEY, tab_processes_to_string(m_tab_settings.tab_processes));
     tab_settings.set(KEEP_SPARE_WEB_CONTENT_PROCESS_KEY, m_tab_settings.keep_spare_web_content_process);
@@ -1547,10 +1513,8 @@ TabSettings Settings::parse_tab_settings(JsonValue const& settings)
     tab_settings.extension_side_panel_width = settings.as_object().get_integer<u16>(EXTENSION_SIDE_PANEL_WIDTH_KEY);
     if (auto everything_in_sidebar = settings.as_object().get_bool(EVERYTHING_IN_SIDEBAR_KEY); everything_in_sidebar.has_value())
         tab_settings.everything_in_sidebar = *everything_in_sidebar;
-    if (auto sidebar_layout = settings.as_object().get_string(SIDEBAR_LAYOUT_KEY); sidebar_layout.has_value()) {
-        if (auto parsed_sidebar_layout = sidebar_layout_from_string(*sidebar_layout); parsed_sidebar_layout.has_value())
-            tab_settings.sidebar_layout = *parsed_sidebar_layout;
-    }
+    // Elytra:
+    parse_elytra_tab_settings(settings.as_object(), tab_settings);
     if (auto minutes = settings.as_object().get_integer<u32>(DISCARD_HIDDEN_TABS_AFTER_MINUTES_KEY); minutes.has_value())
         tab_settings.discard_hidden_tabs_after_minutes = *minutes;
     if (auto tab_processes = settings.as_object().get_string(TAB_PROCESSES_KEY); tab_processes.has_value()) {
@@ -1560,13 +1524,15 @@ TabSettings Settings::parse_tab_settings(JsonValue const& settings)
     if (auto keep_spare_web_content_process = settings.as_object().get_bool(KEEP_SPARE_WEB_CONTENT_PROCESS_KEY); keep_spare_web_content_process.has_value())
         tab_settings.keep_spare_web_content_process = *keep_spare_web_content_process;
 
-    apply_sidebar_layout(tab_settings);
+    // Elytra:
+    apply_elytra_sidebar_layout(tab_settings);
     return tab_settings;
 }
 
 void Settings::set_tab_settings(TabSettings tab_settings)
 {
-    apply_sidebar_layout(tab_settings);
+    // Elytra:
+    apply_elytra_sidebar_layout(tab_settings);
 
     // A collapsed sidebar leaves the toolbar across the top of the window, so switching to everything in the sidebar
     // opens the sidebar to show the choice. It can be collapsed again afterwards.
