@@ -64,12 +64,26 @@ void Bookmarks::tab_settings_changed()
     update_toggle_bookmark_shortcut();
 }
 
+#if defined(AK_OS_MACOS)
+static constexpr auto manage_bookmarks_shortcut = Qt::CTRL | Qt::ALT | Qt::Key_B;
+#else
+static constexpr auto manage_bookmarks_shortcut = Qt::CTRL | Qt::SHIFT | Qt::Key_O;
+#endif
+static constexpr auto toggle_bookmark_shortcut = Qt::CTRL | Qt::Key_D;
+static constexpr auto bookmark_all_tabs_shortcut = Qt::CTRL | Qt::SHIFT | Qt::Key_D;
+static constexpr auto toggle_bookmark_bar_shortcut = Qt::CTRL | Qt::SHIFT | Qt::Key_B;
+
 // In the Elytra layout, Ctrl/Cmd+D pins the current tab instead, as in Arc.
 void Bookmarks::update_toggle_bookmark_shortcut()
 {
     auto const& tab_settings = Application::settings().tab_settings();
     auto is_elytra_layout = tab_settings.vertical_tabs_enabled && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
-    m_toggle_bookmark_action->setShortcut(is_elytra_layout ? QKeySequence() : QKeySequence(Qt::CTRL | Qt::Key_D));
+    m_toggle_bookmark_action->setShortcut(is_elytra_layout ? QKeySequence() : QKeySequence(toggle_bookmark_shortcut));
+}
+
+QList<QKeySequence> Bookmarks::shortcuts()
+{
+    return { manage_bookmarks_shortcut, toggle_bookmark_shortcut, bookmark_all_tabs_shortcut, toggle_bookmark_bar_shortcut };
 }
 
 void Bookmarks::create_actions()
@@ -77,11 +91,7 @@ void Bookmarks::create_actions()
     m_manage_bookmarks_action = create_action(m_action_owner, "Manage Bookmarks"sv, []() {
         Application::the().activate_or_open_tab_with_url(URL::about_bookmarks());
     });
-#if defined(AK_OS_MACOS)
-    m_manage_bookmarks_action->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B));
-#else
-    m_manage_bookmarks_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
-#endif
+    m_manage_bookmarks_action->setShortcut(manage_bookmarks_shortcut);
 
     auto* show_bookmarks_bar_group = new QActionGroup(&m_action_owner);
 
@@ -122,7 +132,7 @@ void Bookmarks::create_actions()
                 add_bookmark(move(bookmark), folder_id);
         });
     });
-    m_bookmark_all_tabs_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_D));
+    m_bookmark_all_tabs_action->setShortcut(bookmark_all_tabs_shortcut);
 
     m_toggle_bookmark_bar_action = create_action(m_action_owner, "Show Bookmarks Bar"sv, [this]() {
         if (Application::settings().appearance().show_bookmarks_bar == WebView::ShowBookmarksBar::Always)
@@ -130,7 +140,7 @@ void Bookmarks::create_actions()
         else
             m_show_bookmarks_bar_always_action->trigger();
     });
-    m_toggle_bookmark_bar_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_B));
+    m_toggle_bookmark_bar_action->setShortcut(toggle_bookmark_bar_shortcut);
 
     m_bookmarks_separator = new QAction(&m_action_owner);
     m_bookmarks_separator->setSeparator(true);

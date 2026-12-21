@@ -45,6 +45,7 @@ use super::rooted_nodes::RootedNodes;
 use super::slots;
 use super::strings::BorrowedString;
 use super::strings::StringField;
+use super::svg_geometry_element;
 use crate::css::style::bridge::ElementBoxKind;
 use crate::css::style_value_arc::StyleValueArc;
 use crate::html::attribute_change_steps;
@@ -55,13 +56,16 @@ use crate::html::button;
 use crate::html::data_list;
 use crate::html::details;
 use crate::html::dialog;
+use crate::html::embed;
 use crate::html::field_set;
 use crate::html::form;
 use crate::html::form_controls;
 use crate::html::form_owner::is_form_associated_element;
+use crate::html::frame;
 use crate::html::frameset;
 use crate::html::gauges;
 use crate::html::hyperlink;
+use crate::html::iframe;
 use crate::html::image;
 use crate::html::input_activation;
 use crate::html::input_attributes;
@@ -72,6 +76,8 @@ use crate::html::link;
 use crate::html::map;
 use crate::html::marquee;
 use crate::html::meta;
+use crate::html::navigable_container;
+use crate::html::object;
 use crate::html::option;
 use crate::html::output;
 use crate::html::presentational_hints as html;
@@ -169,6 +175,9 @@ pub(crate) type CloningStep =
 /// https://dom.spec.whatwg.org/#concept-node-adopt-ext
 pub(crate) type AdoptingStep = fn(&mut MainThread<'_>, NodeRef, NodeRef);
 
+/// What an element of a class does once the collector found it dead, before anything is destroyed.
+pub(crate) type Finalizer = fn(NodeRef);
+
 /// The reset algorithm of a class of resettable elements, with the element.
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-reset-control
 pub(crate) type ResetStep = fn(&mut MainThread<'_>, NodeRef);
@@ -235,6 +244,8 @@ pub(crate) struct ElementSteps {
     /// The creation steps of a class, which Rust runs as it makes an element of the class. C++ has none for a class
     /// whose objects Rust defines.
     pub(crate) creation_steps: Option<CreationStep>,
+    /// The finalizer of a class whose C++ class is a shell, see element_objects.rs.
+    pub(crate) finalizer: Option<Finalizer>,
     /// The reset algorithm of a class of resettable elements, which html/form_controls.rs runs. That of a class that
     /// Rust has none for is that of its C++ class.
     pub(crate) reset_algorithm: Option<ResetStep>,
@@ -272,6 +283,7 @@ impl ElementSteps {
         adopting_steps: None,
         cloning_steps: None,
         creation_steps: None,
+        finalizer: None,
         reset_algorithm: None,
         clear_algorithm: None,
         form_value: None,
@@ -400,6 +412,14 @@ impl ElementSteps {
         }
     }
 
+    /// These steps, with `finalizer` as the finalizer.
+    const fn with_finalizer(self, finalizer: Finalizer) -> Self {
+        Self {
+            finalizer: Some(finalizer),
+            ..self
+        }
+    }
+
     /// These steps, with `cloning_steps` as the cloning steps.
     const fn with_cloning_steps(self, cloning_steps: CloningStep) -> Self {
         Self {
@@ -438,6 +458,12 @@ impl ElementSteps {
             form_value: Some(form_value),
             ..self
         }
+    }
+
+    /// These steps, with those that every class of navigable containers has.
+    const fn as_navigable_container(self) -> Self {
+        self.with_creation_steps(navigable_container::creation_steps)
+            .with_finalizer(navigable_container::finalize)
     }
 
     /// These steps, for the elements of a class whose state is `payload`.
@@ -573,6 +599,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
     (
         NodeClassId::HTMLInputElement,
         html::INPUT
+            .with_box_kind(BoxKindStep::Of(box_kinds::input))
             .with_activation_behavior_where(
                 input_activation::activation_behavior,
                 input_activation::has_activation_behavior,
@@ -779,17 +806,56 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_children_changed_steps(title::children_changed_steps),
     ),
     (NodeClassId::HTMLUListElement, html::ULIST),
-    (NodeClassId::NavigableContainer, ElementSteps::NONE),
-    (NodeClassId::HTMLEmbedElement, html::EMBED),
+    (
+        NodeClassId::NavigableContainer,
+        ElementSteps::NONE.as_navigable_container(),
+    ),
+    (
+        NodeClassId::HTMLEmbedElement,
+        html::EMBED
+            .with_payload(&embed::PAYLOAD)
+            .with_creation_steps(embed::creation_steps)
+            .with_finalizer(embed::finalize)
+            .with_box_kind(BoxKindStep::Of(embed::box_kind))
+            .with_attribute_change_steps(embed::attribute_change_steps)
+            .ignoring_id_and_class()
+            .with_post_connection_steps(embed::post_connection_steps)
+            .with_removing_steps(embed::removing_steps)
+            .with_adopting_steps(embed::adopting_steps),
+    ),
     (
         NodeClassId::HTMLFrameElement,
-        ElementSteps::NONE.with_box_kind(BoxKindStep::Of(box_kinds::frame)),
+        ElementSteps::NONE
+            .as_navigable_container()
+            .with_box_kind(BoxKindStep::Of(box_kinds::frame))
+            .with_attribute_change_steps(frame::attribute_change_steps)
+            .ignoring_id_and_class()
+            .with_post_connection_steps(frame::post_connection_steps)
+            .with_removing_steps(frame::removing_steps),
     ),
     (
         NodeClassId::HTMLIFrameElement,
-        html::IFRAME.with_box_kind(BoxKindStep::Is(ElementBoxKind::NavigableContainerViewport)),
+        html::IFRAME
+            .as_navigable_container()
+            .with_payload(&iframe::PAYLOAD)
+            .with_box_kind(BoxKindStep::Is(ElementBoxKind::NavigableContainerViewport))
+            .with_attribute_change_steps(iframe::attribute_change_steps)
+            .ignoring_id_and_class()
+            .with_post_connection_steps(iframe::post_connection_steps)
+            .with_removing_steps(iframe::removing_steps),
     ),
-    (NodeClassId::HTMLObjectElement, html::OBJECT),
+    (
+        NodeClassId::HTMLObjectElement,
+        html::OBJECT
+            .with_payload(&object::PAYLOAD)
+            .with_creation_steps(object::creation_steps)
+            .with_finalizer(object::finalize)
+            .with_box_kind(BoxKindStep::Of(object::box_kind))
+            .with_attribute_change_steps(object::attribute_change_steps)
+            .ignoring_id_and_class()
+            .with_removing_steps(object::removing_steps)
+            .with_adopting_steps(object::adopting_steps),
+    ),
     (NodeClassId::MathMLElement, mathml::MATHML_ELEMENT),
     (
         NodeClassId::MathMLAnchorElement,
@@ -803,6 +869,12 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
     (NodeClassId::SVGAnimateMotionElement, SVG_ANIMATION_ELEMENT),
     (NodeClassId::SVGAnimateTransformElement, SVG_ANIMATION_ELEMENT),
     (NodeClassId::SVGSetElement, SVG_ANIMATION_ELEMENT),
+    (
+        NodeClassId::SVGFEImageElement,
+        ElementSteps::box_kind(ElementBoxKind::NoBox)
+            .with_attribute_change_steps(svg::svg_fe_image_element::attribute_change_steps)
+            .with_adopting_steps(svg::svg_fe_image_element::adopting_steps),
+    ),
     (
         NodeClassId::SVGAElement,
         ElementSteps::NONE
@@ -820,11 +892,16 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
     ),
     (
         NodeClassId::SVGGeometryElement,
-        ElementSteps::box_kind(ElementBoxKind::SvgGeometry),
+        ElementSteps::box_kind(ElementBoxKind::SvgGeometry)
+            .with_attribute_change_steps(svg_geometry_element::attribute_change_steps)
+            .ignoring_id_and_class(),
     ),
     (
         NodeClassId::SVGImageElement,
-        ElementSteps::box_kind(ElementBoxKind::SvgImage),
+        ElementSteps::box_kind(ElementBoxKind::SvgImage)
+            .with_attribute_change_steps(svg::svg_image_element::attribute_change_steps)
+            .with_adopting_steps(svg::svg_image_element::adopting_steps)
+            .with_finalizer(svg::svg_image_element::finalize),
     ),
     (
         NodeClassId::SVGSVGElement,
@@ -1052,6 +1129,11 @@ pub(super) fn verify_class_steps() {
 /// The class of the elements of the class `class`, whose payload Rust defines, if it does.
 pub(super) fn payload_class(class: NodeClassId) -> Option<&'static PayloadClass> {
     element_steps(class).payload
+}
+
+/// The finalizer that Rust has for the class `class`, if any.
+pub(super) fn finalizer(class: NodeClassId) -> Option<Finalizer> {
+    element_steps(class).finalizer
 }
 
 /// The creation steps that Rust has for the class `class`, if any.

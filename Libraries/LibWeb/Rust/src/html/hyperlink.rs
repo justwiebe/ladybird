@@ -47,11 +47,11 @@ use crate::dom::strings::BorrowedString;
 use crate::dom::strings::StringField;
 use crate::dom::trace::WrappableMember;
 use crate::dom::tree::for_each_shadow_including_descendant;
+use crate::html::body::changed_attribute_value;
 use crate::html::microsyntaxes::code_units;
 use crate::html::microsyntaxes::parse_list_of_floating_point_numbers;
 use crate::html::presentational_hints::attribute;
 use crate::html::presentational_hints::attribute_in_no_namespace;
-use crate::html::presentational_hints::equals_ignoring_case;
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::row_reads::RowIdentities;
 use crate::painting::image_map_areas::{AreaCoverage, AreaShape, PublishedImageMapArea};
@@ -226,12 +226,12 @@ pub(super) fn url_input(units: Utf16StringUnits<'_>) -> UrlInput<'_> {
 }
 
 /// `string`, a serialization of a URL or a part of one, which is ASCII, as a string of the DOM.
-pub(super) fn dom_string(string: &str) -> ak::Utf16String {
+fn dom_string(string: &str) -> ak::Utf16String {
     ak::Utf16String::from_ascii(string.as_bytes())
 }
 
 /// `prefix` followed by `string`, a part of the serialization of a URL, which is ASCII.
-pub(super) fn dom_string_with_prefix(prefix: u8, string: &str) -> ak::Utf16String {
+fn dom_string_with_prefix(prefix: u8, string: &str) -> ak::Utf16String {
     ak::Utf16String::from_ascii_with(string.len() + 1, |units| {
         units[0] = prefix;
         units[1..].copy_from_slice(string.as_bytes());
@@ -261,6 +261,35 @@ pub(crate) fn xlink_href_value(element: Element<'_>) -> Option<&StringField> {
         .map(|attribute| attribute.value())
 }
 
+/// The value of the href attribute of `element`, or of its xlink:href attribute if it has none.
+pub(crate) fn href_or_xlink_href_value(element: Element<'_>) -> Option<&StringField> {
+    attribute_in_no_namespace(element, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(element))
+}
+
+/// The href that the SVG element `element` has after its href attribute `name` changed, or None if the change is ignored.
+// https://svgwg.org/svg2-draft/linking.html#XLinkRefAttrs
+pub(crate) fn svg_href_after_change(
+    main_thread: &MainThread<'_>,
+    element: NodeRef,
+    name: &QualifiedNameImpl,
+) -> Option<Option<ak::Utf16String>> {
+    // For backwards compatibility, elements with an ‘href’ attribute also recognize an ‘href’ attribute in the XLink
+    // namespace. When the ‘href’ attribute is present in both the XLink namespace and without a namespace, the value of
+    // the attribute without a namespace shall be used. The attribute in the XLink namespace shall be ignored.
+    let element_view = as_element(main_thread, element);
+    let Some(namespace) = name.namespace() else {
+        return Some(href_or_xlink_href_value(element_view).map(|value| value.to_utf16_string()));
+    };
+    if namespace.raw_identity() == crate::namespace::XLINK.raw_identity()
+        && attribute_in_no_namespace(element_view, ak::fly_string_raw!("href")).is_some()
+    {
+        return None;
+    }
+    Some(changed_attribute_value(main_thread, element, name, |value| {
+        value.to_utf16_string()
+    }))
+}
+
 /// The value of the attribute of `element` that its url comes from: its href attribute, or for an SVG a element without
 /// one, its xlink:href attribute.
 fn href_value<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Option<&'a StringField> {
@@ -270,7 +299,7 @@ fn href_value<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Option<&
     }
     // AD-HOC: The URL of an SVG a element comes from its href attribute, or from the deprecated xlink:href attribute if
     //         href is absent, so that the HyperlinkElementUtils members agree with the link the element follows.
-    attribute_in_no_namespace(element_view, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(element_view))
+    href_or_xlink_href_value(element_view)
 }
 
 /// Whether `element` has an href attribute, which an a or area element needs to create a hyperlink.
@@ -426,7 +455,7 @@ pub(crate) fn protocol(main_thread: &mut MainThread<'_>, element: NodeRef) -> ak
 }
 
 /// `scheme` followed by ":".
-pub(super) fn scheme_followed_by_colon(scheme: &str) -> ak::Utf16String {
+fn scheme_followed_by_colon(scheme: &str) -> ak::Utf16String {
     ak::Utf16String::from_ascii_with(scheme.len() + 1, |units| {
         units[..scheme.len()].copy_from_slice(scheme.as_bytes());
         units[scheme.len()] = b':';
@@ -435,7 +464,7 @@ pub(super) fn scheme_followed_by_colon(scheme: &str) -> ak::Utf16String {
 
 /// Basic URL parses `value`, followed by ":", with `url` as url and scheme start state as state override, and returns
 /// whether that did not result in failure.
-pub(super) fn basic_parse_scheme(url: &mut Url, value: Utf16StringUnits<'_>) -> bool {
+fn basic_parse_scheme(url: &mut Url, value: Utf16StringUnits<'_>) -> bool {
     let mut input: SmallVec<[u16; 32]> = SmallVec::new();
     match value {
         Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => {
@@ -673,7 +702,7 @@ pub(crate) fn search(main_thread: &mut MainThread<'_>, element: NodeRef) -> ak::
 }
 
 /// The given value with a single leading `prefix` removed, if any.
-pub(super) fn without_leading(units: Utf16StringUnits<'_>, prefix: u8) -> Utf16StringUnits<'_> {
+fn without_leading(units: Utf16StringUnits<'_>, prefix: u8) -> Utf16StringUnits<'_> {
     match units {
         Utf16StringUnits::Ascii(units) if units.first() == Some(&prefix) => Utf16StringUnits::Ascii(&units[1..]),
         Utf16StringUnits::Latin1(units) if units.first() == Some(&prefix) => Utf16StringUnits::Latin1(&units[1..]),
@@ -960,13 +989,13 @@ fn shape_state(area: Element<'_>) -> AreaShape {
     // rect, rectangle: Rectangle state
     if let Some(shape) = attribute(area, ak::fly_string_raw!("shape")) {
         let shape = shape.units();
-        if equals_ignoring_case(shape, "circle") || equals_ignoring_case(shape, "circ") {
+        if shape.eq_ignore_ascii_case("circle") || shape.eq_ignore_ascii_case("circ") {
             return AreaShape::Circle;
         }
-        if equals_ignoring_case(shape, "default") {
+        if shape.eq_ignore_ascii_case("default") {
             return AreaShape::Default;
         }
-        if equals_ignoring_case(shape, "poly") || equals_ignoring_case(shape, "polygon") {
+        if shape.eq_ignore_ascii_case("poly") || shape.eq_ignore_ascii_case("polygon") {
             return AreaShape::Polygon;
         }
     }

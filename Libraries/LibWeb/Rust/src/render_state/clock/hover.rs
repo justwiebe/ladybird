@@ -1243,7 +1243,7 @@ impl Lane {
                                  records {}->{}) refused: {refusal}",
                                 log_time(),
                                 row.style_node,
-                                row.reaction,
+                                row.reaction(),
                                 row.owes_an_animation_plan,
                                 row.owes_a_transition_step,
                                 row.composed_by_the_host,
@@ -1739,14 +1739,14 @@ impl Lane {
         // style node it carries.
         if is_anonymous(row)
             && arena.node(row).is_some_and(|data| data.generated_for() != 0)
-            && let Some(generator) = arena.node(row).and_then(|row| row.style_node())
+            && let Some(generator) = arena.node_style_node(row)
         {
             node = generator;
         }
         // A text node stands for the nearest element its box is in, starting with the box that admitted the hit.
         while node.text_index().is_some() {
             if !is_anonymous(row)
-                && let Some(row_node) = arena.node(row).and_then(|row| row.style_node())
+                && let Some(row_node) = arena.node_style_node(row)
                 && row_node != node
             {
                 node = row_node;

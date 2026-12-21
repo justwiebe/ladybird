@@ -422,11 +422,16 @@ pub(crate) fn set_relevant_value(main_thread: &mut MainThread<'_>, input: NodeRe
     core.replace_value(new_value);
 
     // AD-HOC: Changing the value may change which validity pseudo-classes match.
-    if core.value() != old_value {
+    if core.value != old_value {
         hooks::invalidate_style_after_validity_change(main_thread, input);
     }
 
     input_shadow_tree::update_text_input_decorations(main_thread, input);
+}
+
+enum ValueSetter {
+    Internal,
+    Binding,
 }
 
 /// Sets the value of `input` to `value`, as the setter of its value IDL attribute does.
@@ -435,6 +440,16 @@ pub(crate) fn set_value(
     main_thread: &mut MainThread<'_>,
     input: NodeRef,
     value: ak::Utf16String,
+) -> Result<(), InputException> {
+    set_value_impl(main_thread, input, value, ValueSetter::Internal)
+}
+
+/// https://html.spec.whatwg.org/multipage/input.html#dom-input-value
+fn set_value_impl(
+    main_thread: &mut MainThread<'_>,
+    input: NodeRef,
+    value: ak::Utf16String,
+    setter: ValueSetter,
 ) -> Result<(), InputException> {
     let facts = facts(type_state(input));
 
@@ -458,8 +473,12 @@ pub(crate) fn set_value(
         //    the element has a text entry cursor position, move the text entry cursor position to the end of the text
         //    control, unselecting any selected text and resetting the selection direction to "none".
         // NB: The cursor moves as the new value shows, see html/input_shadow_tree.rs.
-        let changed = core.value() != old_value;
+        let changed = core.value != old_value;
         drop(old_value);
+        // INTEROP: Browsers forget the undo history of a text control when a script changes its value.
+        if changed && matches!(setter, ValueSetter::Binding) {
+            forget_steps_for(main_thread, input);
+        }
         if !changed && date_time_fields::has_fields(input) {
             // NB: Setting the value replaces what the user typed into the date and time fields, even when the value
             //     stays the same, as it does for fields that do not yet make a value.
@@ -501,9 +520,7 @@ pub(crate) fn set_value_binding(
     input: NodeRef,
     value: ak::Utf16String,
 ) -> Result<(), InputException> {
-    // INTEROP: Browsers forget the undo history of a text control when a script sets its value.
-    forget_steps_for(main_thread, input);
-    set_value(main_thread, input, value)
+    set_value_impl(main_thread, input, value, ValueSetter::Binding)
 }
 
 /// Sets the checkedness of `input` to that of its checked content attribute, and its dirty checkedness flag back to
@@ -622,7 +639,7 @@ fn reset_algorithm_of(main_thread: &mut MainThread<'_>, input: NodeRef, reset_in
     let sanitized_value = sanitize_value(main_thread, input, core.value());
     core.replace_value(sanitized_value);
 
-    let changed = core.value() != old_value;
+    let changed = core.value != old_value;
     if !without_user_interface {
         // NB: Resetting the value also forgets what the user typed into the date and time fields.
         date_time_fields::forget_shown_value(input);
@@ -667,7 +684,7 @@ pub(crate) fn clear_algorithm(main_thread: &mut MainThread<'_>, input: NodeRef) 
     // changes caused by the user (and thus, e.g. do cause input events to fire).
     input_interaction::user_interaction_did_change_input_value(main_thread, input, UserInputValue::NotTyped);
 
-    let changed = core.value() != old_value;
+    let changed = core.value != old_value;
     // NB: Clearing the value also forgets what the user typed into the date and time fields.
     date_time_fields::forget_shown_value(input);
     input_shadow_tree::show_reset_value(main_thread, input, changed);

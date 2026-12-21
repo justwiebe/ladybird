@@ -86,6 +86,10 @@ void HTMLElement::RareData::visit_edges(Cell::Visitor& visitor)
 
 OwnPtr<DOM::Node::RareData> HTMLElement::create_rare_data() const
 {
+    // NB: Many elements have rare data only for their class list or pseudo-elements, so it fits a 128-byte allocation.
+#if ARCH(X86_64)
+    static_assert(sizeof(RareData) <= 128);
+#endif
     return make<RareData>();
 }
 
@@ -153,6 +157,11 @@ bool HTMLElement::is_focusable() const
     // NB: Whether dialog elements are generally focusable is up to the user agent, see the dialog focusing steps. They
     //     are focusable areas wherever they meet the rendering requirements.
     if (is<HTMLDialogElement>(*this))
+        return meets_focusable_area_rendering_requirements();
+
+    // https://html.spec.whatwg.org/multipage/interaction.html#focusable-area
+    // NB: A navigable container is a focusable area.
+    if (is<HTMLFrameElement>(*this) || is<HTMLIFrameElement>(*this) || is<HTMLObjectElement>(*this))
         return meets_focusable_area_rendering_requirements();
 
     // https://html.spec.whatwg.org/multipage/interaction.html#focusable-area

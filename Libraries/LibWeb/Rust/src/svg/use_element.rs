@@ -14,6 +14,7 @@ use crate::css::style_value::StyleValueData;
 use crate::dom::attributes::{remove_an_attribute_by_name, set_an_attribute_value};
 use crate::dom::clone::{Cloning, clone_a_node};
 use crate::dom::cssom_view::host_of;
+use crate::dom::document_load_event_delayer::DocumentLoadEventDelayer;
 use crate::dom::element::as_element;
 use crate::dom::hooks::{self, HookException, IsSubtreeRoot};
 use crate::dom::id_map::get_an_element_by_id;
@@ -31,16 +32,16 @@ use crate::dom::strings::BorrowedString;
 use crate::dom::trace::WrappableMember;
 use crate::editing::document_editing::WeakNode;
 use crate::html::body::changed_attribute_value;
-use crate::html::hyperlink::xlink_href_value;
+use crate::html::hyperlink::href_or_xlink_href_value;
 use crate::html::microsyntaxes::code_units;
-use crate::html::presentational_hints::{attribute, attribute_in_no_namespace, in_quirks_mode};
-use crate::html::script::DocumentLoadEventDelayer;
+use crate::html::presentational_hints::{attribute, in_quirks_mode};
 use crate::html::speculative_html_parser::{document_base_url, document_url};
 use crate::html::style_element::StyleCore;
 use crate::stage::MainThread;
 use crate::svg::referrers::{
     DocumentReferrers, LayoutTreeRebuild, MarkerIds, set_referenced_marker_ids, web_svg_request_layout_tree_rebuild,
 };
+use crate::svg::svg_image_element::ImageElementState;
 use crate::svg::svg_svg_element::ActiveSvgView;
 use ak::Utf16StringUnits;
 use core::cell::{Cell, OnceCell, RefCell};
@@ -103,8 +104,8 @@ impl Dimension {
 }
 
 /// The field of the rarer extras of a node that holds what an SVG element keeps of its element instances, the state of
-/// a use element, the active SVG view of an svg element, the state of an SVG style element, or the use elements and the
-/// other SVG referrers of a document.
+/// a use element, the active SVG view of an svg element, the state of an SVG style or image element, the resource
+/// request of an feImage element, or the use elements and the other SVG referrers of a document.
 #[derive(Default)]
 pub(crate) struct SvgUseField(OnceCell<Box<SvgUse>>);
 
@@ -113,6 +114,8 @@ enum SvgUse {
     UseElement(UseElementState),
     SvgElement(InstanceLinks, ActiveSvgView),
     StyleElement(InstanceLinks, StyleCore),
+    FeImageElement(InstanceLinks, WrappableMember),
+    ImageElement(InstanceLinks, ImageElementState),
     Document(DocumentUseElements),
 }
 
@@ -172,6 +175,14 @@ unsafe impl Trace for SvgUseField {
                 links.corresponding_element.trace(visitor);
                 core.trace(visitor);
             }
+            Some(SvgUse::FeImageElement(links, resource_request)) => {
+                links.corresponding_element.trace(visitor);
+                resource_request.trace(visitor);
+            }
+            Some(SvgUse::ImageElement(links, state)) => {
+                links.corresponding_element.trace(visitor);
+                state.trace(visitor);
+            }
             Some(SvgUse::UseElement(state)) => {
                 state.links.corresponding_element.trace(visitor);
                 state.resource_document.trace(visitor);
@@ -203,14 +214,21 @@ fn links<'a>(element: NodeRef) -> Option<&'a InstanceLinks> {
     match svg_use(element)? {
         SvgUse::Element(links) => Some(links),
         SvgUse::UseElement(state) => Some(&state.links),
-        SvgUse::SvgElement(links, _) | SvgUse::StyleElement(links, _) => Some(links),
+        SvgUse::SvgElement(links, _)
+        | SvgUse::StyleElement(links, _)
+        | SvgUse::FeImageElement(links, _)
+        | SvgUse::ImageElement(links, _) => Some(links),
         SvgUse::Document(_) => None,
     }
 }
 
 fn ensure_links<'a>(main_thread: &mut MainThread<'_>, element: NodeRef) -> &'a InstanceLinks {
     match ensure_svg_use(main_thread, element, || new_element_state(element)) {
-        SvgUse::Element(links) | SvgUse::SvgElement(links, _) | SvgUse::StyleElement(links, _) => links,
+        SvgUse::Element(links)
+        | SvgUse::SvgElement(links, _)
+        | SvgUse::StyleElement(links, _)
+        | SvgUse::FeImageElement(links, _)
+        | SvgUse::ImageElement(links, _) => links,
         SvgUse::UseElement(state) => &state.links,
         SvgUse::Document(_) => unreachable!("an element keeps no list of use elements"),
     }
@@ -222,6 +240,12 @@ fn new_element_state(element: NodeRef) -> SvgUse {
     }
     if element.class_id() == NodeClassId::SVGStyleElement {
         return SvgUse::StyleElement(InstanceLinks::default(), StyleCore::default());
+    }
+    if element.class_id() == NodeClassId::SVGFEImageElement {
+        return SvgUse::FeImageElement(InstanceLinks::default(), WrappableMember::null());
+    }
+    if element.class_id() == NodeClassId::SVGImageElement {
+        return SvgUse::ImageElement(InstanceLinks::default(), ImageElementState::default());
     }
     SvgUse::Element(InstanceLinks::default())
 }
@@ -238,6 +262,39 @@ pub(crate) fn ensure_svg_style_state<'a>(main_thread: &mut MainThread<'_>, style
     match ensure_svg_use(main_thread, style, || new_element_state(style)) {
         SvgUse::StyleElement(_, core) => core,
         _ => unreachable!("an SVG style element keeps its state with its element instances"),
+    }
+}
+
+/// The resource request of the feImage element `fe_image`, if it has some state.
+pub(crate) fn svg_fe_image_state<'a>(fe_image: NodeRef) -> Option<&'a WrappableMember> {
+    match svg_use(fe_image)? {
+        SvgUse::FeImageElement(_, resource_request) => Some(resource_request),
+        _ => None,
+    }
+}
+
+pub(crate) fn ensure_svg_fe_image_state<'a>(
+    main_thread: &mut MainThread<'_>,
+    fe_image: NodeRef,
+) -> &'a WrappableMember {
+    match ensure_svg_use(main_thread, fe_image, || new_element_state(fe_image)) {
+        SvgUse::FeImageElement(_, resource_request) => resource_request,
+        _ => unreachable!("an feImage element keeps its resource request with its element instances"),
+    }
+}
+
+/// The state of the SVG image element `image`, if it has some.
+pub(crate) fn svg_image_state<'a>(image: NodeRef) -> Option<&'a ImageElementState> {
+    match svg_use(image)? {
+        SvgUse::ImageElement(_, state) => Some(state),
+        _ => None,
+    }
+}
+
+pub(crate) fn ensure_svg_image_state<'a>(main_thread: &mut MainThread<'_>, image: NodeRef) -> &'a ImageElementState {
+    match ensure_svg_use(main_thread, image, || new_element_state(image)) {
+        SvgUse::ImageElement(_, state) => state,
+        _ => unreachable!("an SVG image element keeps its state with its element instances"),
     }
 }
 
@@ -455,7 +512,7 @@ pub(crate) fn insertion_steps(main_thread: &mut MainThread<'_>, use_element: Nod
     }
 
     if state.href.borrow().is_none() {
-        let href = href_value(main_thread, use_element);
+        let href = href_or_xlink_href_value(as_element(main_thread, use_element)).map(|value| value.to_utf16_string());
         process_the_url(main_thread, use_element, href);
         return;
     }
@@ -529,13 +586,6 @@ pub(crate) fn attribute_change_steps(
     {
         override_size_of_instance_root(main_thread, use_element, instance_root, dimension);
     }
-}
-
-fn href_value(main_thread: &MainThread<'_>, use_element: NodeRef) -> Option<ak::Utf16String> {
-    let element = as_element(main_thread, use_element);
-    attribute_in_no_namespace(element, ak::fly_string_raw!("href"))
-        .or_else(|| xlink_href_value(element))
-        .map(|value| value.to_utf16_string())
 }
 
 /// The node whose document a reference of `use_element` is relative to: its corresponding element, if it has one.

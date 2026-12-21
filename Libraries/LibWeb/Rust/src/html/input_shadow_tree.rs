@@ -18,7 +18,7 @@ use core::ptr::NonNull;
 
 use crate::css::property_metadata::property_id;
 use crate::css::style::element_facts::{ELEMENT_FACTS_BOX_KIND, record_element_facts};
-use crate::dom::element::as_element;
+use crate::dom::element::{Element, as_element};
 use crate::dom::element_core::INPUT_TYPE_STATE_BUTTON;
 use crate::dom::element_core::INPUT_TYPE_STATE_CHECKBOX;
 use crate::dom::element_core::INPUT_TYPE_STATE_COLOR;
@@ -333,7 +333,7 @@ pub(crate) fn create_shadow_tree_if_needed(main_thread: &mut MainThread<'_>, inp
         }
         INPUT_TYPE_STATE_FILE_UPLOAD => create_file_input_shadow_tree(main_thread, input),
         INPUT_TYPE_STATE_IMAGE_BUTTON => {
-            if image_button_shows_alternative_text(main_thread, input) {
+            if image_button_shows_alternative_text(as_element(main_thread, input)) {
                 create_image_button_alt_text_shadow_tree(main_thread, input);
             }
         }
@@ -394,6 +394,19 @@ pub(crate) fn type_changed(
     }
 }
 
+/// Write the value before updating the selection, whose offsets refer to this text. The decorations are
+/// updated later with the rest of the shadow tree.
+fn set_value_text(main_thread: &mut MainThread<'_>, input: NodeRef, value: &ak::Utf16String) {
+    let mut text = text_node(&input);
+    if text.is_none() && !value.is_empty() {
+        ensure_text_node(main_thread, input);
+        text = text_node(&input);
+    }
+    if let Some(text) = text {
+        set_text_node_data(main_thread, text, value);
+    }
+}
+
 /// Has `input`, whose value a script just set, show it: its text node, its selection and its shadow tree.
 /// `value_changed` says whether the value changed.
 pub(crate) fn show_value_set_by_script(main_thread: &mut MainThread<'_>, input: NodeRef, value_changed: bool) {
@@ -404,13 +417,7 @@ pub(crate) fn show_value_set_by_script(main_thread: &mut MainThread<'_>, input: 
     hooks::invalidate_style_after_validity_change(main_thread, input);
 
     let value = text_control_core(&input).value();
-    if !value.is_empty() {
-        ensure_text_node(main_thread, input);
-    }
-    // NB: The decorations that go with the value are updated with the shadow tree below.
-    if let Some(text_node) = text_node(&input) {
-        set_text_node_data(main_thread, text_node, &value);
-    }
+    set_value_text(main_thread, input, &value);
 
     // NB: The relevant value is read from the text node — so, this has to come after the text node is updated.
     relevant_value_was_changed(main_thread, input);
@@ -437,13 +444,7 @@ pub(crate) fn show_value_set_by_script(main_thread: &mut MainThread<'_>, input: 
 /// changed.
 pub(crate) fn show_reset_value(main_thread: &mut MainThread<'_>, input: NodeRef, value_changed: bool) {
     let value = text_control_core(&input).value();
-    if !value.is_empty() {
-        ensure_text_node(main_thread, input);
-    }
-    // NB: The decorations that go with the value are updated with the shadow tree below.
-    if let Some(text_node) = text_node(&input) {
-        set_text_node_data(main_thread, text_node, &value);
-    }
+    set_value_text(main_thread, input, &value);
 
     // NB: The relevant value is read from the text node — so, this has to come after the text node is updated.
     if value_changed {
@@ -1170,8 +1171,7 @@ fn refresh_data_list_suggestions(main_thread: &mut MainThread<'_>, input: NodeRe
 /// [...] a button whose content is the element's alternative text.
 /// INTEROP: Without an alt attribute, other engines fall back to the value attribute, most of them to the title attribute
 ///          before it, and then to a "Submit" label, so that an image button without an image still renders as a button.
-fn image_button_alternative_text(main_thread: &MainThread<'_>, input: NodeRef) -> ak::Utf16String {
-    let element = as_element(main_thread, input);
+fn image_button_alternative_text(element: Element<'_>) -> ak::Utf16String {
     [
         ak::fly_string_raw!("alt"),
         ak::fly_string_raw!("title"),
@@ -1191,8 +1191,8 @@ fn image_button_renders_as_alt_text(input: NodeRef) -> bool {
 
 /// Whether `input`, an image button, shows its alternative text in its shadow tree, rather than its image in an image
 /// box.
-fn image_button_shows_alternative_text(main_thread: &MainThread<'_>, input: NodeRef) -> bool {
-    image_button_renders_as_alt_text(input) && !image_button_alternative_text(main_thread, input).is_empty()
+pub(super) fn image_button_shows_alternative_text(input: Element<'_>) -> bool {
+    image_button_renders_as_alt_text(input.node().into()) && !image_button_alternative_text(input).is_empty()
 }
 
 fn create_image_button_alt_text_shadow_tree(main_thread: &mut MainThread<'_>, input: NodeRef) {
@@ -1202,7 +1202,7 @@ fn create_image_button_alt_text_shadow_tree(main_thread: &mut MainThread<'_>, in
     // Keep the wrapper from introducing a block or a bidi isolate so the fallback behaves as ordinary phrasing content.
     let wrapper = styled_div(main_thread, input, "display: inline; unicode-bidi: normal;");
     let parts = ensure_shadow_parts(main_thread, input);
-    let alternative_text = image_button_alternative_text(main_thread, input);
+    let alternative_text = image_button_alternative_text(as_element(main_thread, input));
     let text = create_text(main_thread, input, alternative_text);
     set_part(&parts.image_button_alt_text_node, Some(text));
     append(main_thread, wrapper, text);
@@ -1230,7 +1230,7 @@ fn update_image_button_alt_text_shadow_tree(main_thread: &mut MainThread<'_>, in
         return;
     }
 
-    let alternative_text = image_button_alternative_text(main_thread, input);
+    let alternative_text = image_button_alternative_text(as_element(main_thread, input));
     if type_state(input) != INPUT_TYPE_STATE_IMAGE_BUTTON
         || !image_button_renders_as_alt_text(input)
         || alternative_text.is_empty()
@@ -1341,19 +1341,6 @@ pub(crate) fn update_file_input_shadow_tree(main_thread: &mut MainThread<'_>, in
     replace_all_text(main_thread, label, &label_text);
 
     hooks::input_step(main_thread, input, InputStep::RecordReplacedContentInput, false);
-}
-
-/// Whether `input`, an image button, shows its alternative text rather than its image, for C++, which works out the
-/// box it asks for from that.
-///
-/// # Safety
-///
-/// The element must be a live input element, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_image_button_shows_alternative_text(input: &NodeCell) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let (main_thread, input) = unsafe { main_thread_and_node(input) };
-    image_button_shows_alternative_text(&main_thread, input)
 }
 
 /// Runs `step` for the shadow tree of `input`, for C++. `needs_shadow_tree` says, for ComputedPropertiesChanged, whether

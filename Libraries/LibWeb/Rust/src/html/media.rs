@@ -1736,6 +1736,10 @@ fn continue_after_failure(main_thread: &mut MainThread<'_>, element: NodeRef) {
     //        This seems to match the intent in https://github.com/whatwg/html/issues/2882#issuecomment-1108531815.
     //        Update this if the spec is clarified in regard to this step.
 
+    // NB: Detach the attached MediaSource before the next step, for the same reason as the dedicated media source
+    //     failure steps do.
+    step(main_thread, element, MediaStep::DetachAttachedMediaSource);
+
     // 11. ⌛ Forget the media element's media-resource-specific tracks.
     step(main_thread, element, MediaStep::ForgetMediaResourceSpecificTracks);
 
@@ -2062,6 +2066,22 @@ fn playback_manager_state_changed(main_thread: &mut MainThread<'_>, element: Nod
     upon_has_ended_playback_possibly_changed(main_thread, element);
 }
 
+fn report_playback_debug_info(main_thread: &mut MainThread<'_>, element: NodeRef, reports: bool) {
+    let Some(playback_manager) = playback_manager(main_thread, element) else {
+        return;
+    };
+    if !reports {
+        playback_manager.set_debug_info_reporter(None);
+        return;
+    }
+    let weak = weak_element(element);
+    playback_manager.set_debug_info_reporter(Some(Rc::new(move || {
+        with_live_element(&weak, |main_thread, element| {
+            step(main_thread, element, MediaStep::PlaybackDebugInfoReported);
+        });
+    })));
+}
+
 // Makes `playback_manager`, a reference that the caller gives up, the playback manager of the element whose core
 // `core` is, and lets go of the one it had.
 #[allow(clippy::missing_safety_doc)]
@@ -2087,6 +2107,24 @@ pub unsafe extern "C" fn rust_html_media_listen_for_playback_manager_errors(elem
     // SAFETY: Guaranteed by the caller.
     let (mut main_thread, element) = unsafe { media_element(element) };
     listen_for_playback_manager_errors(&mut main_thread, element);
+}
+
+// Has the playback manager of `element`, if any, report how it decodes and plays the media to the element, or stops it.
+// The element must be live, and the call made on the main thread.
+#[allow(clippy::missing_safety_doc)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_media_report_playback_debug_info(element: &NodeCell, reports: bool) {
+    // SAFETY: Guaranteed by the caller.
+    let (mut main_thread, element) = unsafe { media_element(element) };
+    report_playback_debug_info(&mut main_thread, element, reports);
+}
+
+// Drops the latest report of the playback manager, if any, of the element whose core `core` is.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_html_media_clear_playback_debug_info(core: &MediaCore) {
+    if let Some(playback_manager) = core.playback_manager.get() {
+        playback_manager.clear_latest_debug_info();
+    }
 }
 
 // Stops handing the changes of the playback state of the playback manager, if any, to the element whose core `core` is.

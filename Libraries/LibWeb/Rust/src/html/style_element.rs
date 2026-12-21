@@ -27,6 +27,8 @@ use crate::dom::bindings::node;
 use crate::dom::dispatch::ERROR;
 use crate::dom::dispatch::LOAD;
 use crate::dom::dispatch::fire_an_event;
+use crate::dom::document::is_temporary_document_for_fragment_parsing;
+use crate::dom::document_load_event_delayer::DocumentLoadEventDelayer;
 use crate::dom::element::as_element;
 use crate::dom::element_objects::PayloadClass;
 use crate::dom::element_objects::RustPayload;
@@ -43,9 +45,7 @@ use crate::editing::document_editing::WeakNode;
 use crate::html::body::changed_attribute_value;
 use crate::html::link::HeldSheet;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::equals_ignoring_case;
 use crate::html::script;
-use crate::html::script::DocumentLoadEventDelayer;
 use crate::stage::MainThread;
 use crate::svg::use_element::ensure_svg_style_state;
 use crate::svg::use_element::svg_style_state;
@@ -53,8 +53,6 @@ use crate::svg::use_element::svg_style_state;
 crate::stage::main_thread_ffi_entries!(without_host);
 
 unsafe extern "C" {
-    /// Whether the node document of `element` is a temporary document for fragment parsing.
-    fn web_html_style_element_document_is_temporary_for_fragment_parsing(element: NonNull<NodeCell>) -> bool;
     /// Whether the Should element's inline behavior be blocked by Content Security Policy? algorithm returns "Blocked"
     /// for `element`, "style" and `source_text`.
     fn web_html_style_element_inline_behavior_is_blocked_by_csp(element: NonNull<NodeCell>, source_text: usize)
@@ -254,8 +252,7 @@ fn update_a_style_block_for_dynamic_change(main_thread: &mut MainThread<'_>, ele
 fn update_a_style_block(main_thread: &mut MainThread<'_>, element: NodeRef, update_source: UpdateSource) {
     // OPTIMIZATION: Skip parsing CSS if we're in the middle of parsing a HTML fragment.
     //               The style block will be parsed upon insertion into a proper document.
-    // SAFETY: The element is live.
-    if unsafe { web_html_style_element_document_is_temporary_for_fragment_parsing(element.cell().into()) } {
+    if is_temporary_document_for_fragment_parsing(element.document()) {
         return;
     }
 
@@ -310,7 +307,7 @@ fn create_the_associated_css_style_sheet(
     // 4. If element's type attribute is present and its value is neither the empty string nor an ASCII
     //    case-insensitive match for "text/css", then return.
     if attribute(as_element(main_thread, element), ak::fly_string_raw!("type"))
-        .is_some_and(|value| !value.is_empty() && !equals_ignoring_case(value.units(), "text/css"))
+        .is_some_and(|value| !value.is_empty() && !value.units().eq_ignore_ascii_case("text/css"))
     {
         record_deferred_detachment();
         return false;

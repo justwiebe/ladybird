@@ -8,6 +8,7 @@
 
 #include <AK/AnyOf.h>
 #include <AK/SourceLocation.h>
+#include <AK/TemporaryChange.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibAudio/RecordStream.h>
 #include <LibCamera/CaptureStream.h>
@@ -45,7 +46,6 @@
 #include <LibWeb/HTML/HistoryExecutor.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
-#include <LibWeb/HTML/Navigator.h>
 #include <LibWeb/HTML/OffscreenCanvas.h>
 #include <LibWeb/HTML/RemoteNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -258,10 +258,8 @@ void Page::system_focus_changed()
         auto window = document->window();
         if (!window)
             continue;
-        if (auto navigator = window->navigator_if_created(); navigator) {
-            if (auto media_devices = navigator->media_devices_if_created())
-                media_devices->system_focus_changed();
-        }
+        if (auto media_devices = window->media_devices_if_created())
+            media_devices->system_focus_changed();
     }
 
     if (auto focused_navigable = hosted_focused_navigable()) {
@@ -574,7 +572,7 @@ EventResult Page::handle_mouseup(DevicePixelPoint position, DevicePixelPoint scr
     return handle_mouseup(local_traversable(), position, screen_position, button, buttons, modifiers, nullptr);
 }
 
-EventResult Page::handle_mousedown(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, int click_count, Optional<Web::ScrollbarDraggedByCompositor> const& scrollbar_dragged_by_compositor, Optional<RemoteInputEventTarget>* remote_target)
+EventResult Page::handle_mousedown(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, int click_count, Optional<Web::ScrollbarDraggedByCompositor> const& scrollbar_dragged_by_compositor, Optional<RemoteInputEventTarget>* remote_target, bool ends_middle_button_scroll)
 {
     // NB: A primary press while another button is held continues that press, which keeps its tracking.
     if (button == UIEvents::MouseButton::Primary && (buttons & ~button) == 0) {
@@ -582,16 +580,14 @@ EventResult Page::handle_mousedown(HTML::LocalNavigable& root, DevicePixelPoint 
             navigable->event_handler().reset_mouse_input_tracking({});
         m_mouse_event_tracking_navigable = nullptr;
     }
-    // NB: A press anywhere, in any document, ends a middle button scroll. It still goes where it's aimed, but it has no
-    //     default actions there, so it can't start a scroll of its own.
-    GC::Ptr<HTML::LocalNavigable> middle_button_scrolling_navigable = m_middle_button_scrolling_navigable.ptr();
-    m_press_ends_a_middle_button_scroll = middle_button_scrolling_navigable && !middle_button_scrolling_navigable->has_been_destroyed();
+
+    if (auto scrolling = m_middle_button_scrolling_navigable; scrolling && !scrolling->has_been_destroyed()) {
+        ends_middle_button_scroll = true;
+        scrolling->event_handler().end_middle_button_scroll_for_press({});
+    }
+    TemporaryChange ending_scroll { m_press_ends_a_middle_button_scroll, ends_middle_button_scroll };
     auto pointer = mouse_pointer(root, position, screen_position);
-    auto result = pointer.event_handler.handle_mousedown(pointer.position, pointer.screen_position, button, buttons, modifiers, click_count, scrollbar_dragged_by_compositor, remote_target);
-    if (m_press_ends_a_middle_button_scroll && !middle_button_scrolling_navigable->has_been_destroyed())
-        middle_button_scrolling_navigable->event_handler().end_middle_button_scroll_for_press({});
-    m_press_ends_a_middle_button_scroll = false;
-    return result;
+    return pointer.event_handler.handle_mousedown(pointer.position, pointer.screen_position, button, buttons, modifiers, click_count, scrollbar_dragged_by_compositor, remote_target);
 }
 
 EventResult Page::handle_mousedown(DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, int click_count)
@@ -614,6 +610,18 @@ void Page::set_hover_reporting_navigable(Badge<EventHandler>, GC::Ptr<HTML::Loca
 void Page::set_middle_button_scrolling_navigable(Badge<EventHandler>, GC::Ptr<HTML::LocalNavigable> navigable)
 {
     m_middle_button_scrolling_navigable = navigable;
+    if (navigable)
+        m_middle_button_scroll_input_event_id = navigable->event_handler().handling_input_event_id();
+    else if (auto id = exchange(m_middle_button_scroll_input_event_id, 0))
+        client().page_did_stop_middle_button_scroll(id);
+}
+
+void Page::end_middle_button_scroll_for_press(u64 input_event_id)
+{
+    if (input_event_id != m_middle_button_scroll_input_event_id)
+        return;
+    if (auto scrolling = m_middle_button_scrolling_navigable; scrolling && !scrolling->has_been_destroyed())
+        scrolling->event_handler().end_middle_button_scroll_for_press({});
 }
 
 // NB: A pointer capture ends as the pointer is locked, as if the page released it.
@@ -1306,7 +1314,7 @@ GC::Ptr<HTML::LocalNavigable> Page::fullscreen_element_and_its_containers(GC::Re
         // 3. If element is this and this is an iframe element, then set element's iframe fullscreen flag.
         if (fullscreen_element == element && element_is_requested_element == ElementIsRequestedElement::Yes) {
             if (auto* iframe = as_if<HTML::HTMLIFrameElement>(*fullscreen_element))
-                iframe->set_iframe_fullscreen_flag(true);
+                DOM::RustFFI::rust_html_iframe_element_set_fullscreen_flag(iframe);
         }
 
         // 4. Fullscreen element within doc.
@@ -1507,10 +1515,10 @@ void Page::alert_closed()
     }
 }
 
-bool Page::did_request_before_unload(String const& source, HTML::EventLoop& event_loop)
+bool Page::did_request_before_unload(HTML::CrossProcessId check_id, String const& source, HTML::EventLoop& event_loop)
 {
     m_pending_dialog = PendingDialog::BeforeUnload;
-    m_client->page_did_request_before_unload(source);
+    m_client->page_did_request_before_unload(check_id, source);
 
     return spin_event_loop_until_dialog_closed<&Page::m_pending_before_unload_response>(*this, &event_loop);
 }
@@ -3155,8 +3163,16 @@ void Page::set_find_in_page_active_match(GC::Ptr<DOM::Range> active_match)
 void Page::enqueue_fullscreen_enter(GC::Ref<DOM::Element> element, GC::Ref<DOM::Document> pending_doc, DOM::RequestFullscreenError error, GC::Ptr<WebIDL::Promise> promise, Fullscreen::RequestType request_type)
 {
     m_pending_fullscreen_operations.enqueue(PendingFullscreenEnter { element, pending_doc, error, promise, request_type });
-    // NOTE: Processing is deferred because the spec says "run the remaining steps in parallel",
-    //       meaning the caller's synchronous JS should complete before we process the operation.
+    // NB: If this request is first in line and must wait for the UI process, we can send it while the caller's
+    //     script is still running. Processing stops at step 8 until the UI process answers.
+    if (m_pending_fullscreen_operations.size() == 1
+        && error == DOM::RequestFullscreenError::False
+        && m_viewport_is_fullscreen == ViewportIsFullscreen::No) {
+        process_pending_fullscreen_operations();
+        return;
+    }
+
+    // NB: Otherwise defer processing so we don't settle the promise synchronously.
     Platform::EventLoopPlugin::the().deferred_invoke(GC::create_function(GC::Heap::the(), GC::captures(*this), [](Page& self) {
         self.process_pending_fullscreen_operations();
     }));
@@ -3340,6 +3356,11 @@ void Page::set_viewport_is_fullscreen(ViewportIsFullscreen is_fullscreen)
 {
     if (m_viewport_is_fullscreen == is_fullscreen)
         return;
+
+    // NB: Resolving a fullscreen promise can run script that reads the new viewport dimensions immediately.
+    if (has_local_traversable())
+        local_traversable()->take_viewport_size_held_for_rendering_update_in_flight();
+
     m_viewport_is_fullscreen = is_fullscreen;
     m_fullscreen_ipc_sent_to_ui = false;
     process_pending_fullscreen_operations();
@@ -3386,12 +3407,12 @@ Optional<MediaSession::MediaSessionState> PageClient::page_did_request_now_playi
     return {};
 }
 
-void PageClient::request_navigation_start(HTML::LocalNavigable&, NavigationTarget, URL::URL const&, Utf16String, Optional<HTML::NavigationStartRequest>)
+void PageClient::request_navigation_start(HTML::LocalNavigable&, URL::URL const&, Utf16String, Optional<HTML::NavigationStartRequest>)
 {
     VERIFY_NOT_REACHED();
 }
 
-void PageClient::changing_navigable_history_job_reached_population(HTML::CrossProcessId, HTML::CrossProcessId, HTML::NavigationSourceSnapshot)
+void PageClient::changing_navigable_history_job_reached_population(HTML::CrossProcessId, HTML::CrossProcessId, Optional<HTML::NavigationSourceSnapshot>)
 {
     VERIFY_NOT_REACHED();
 }
@@ -3606,7 +3627,7 @@ void Page::when_translation_settled(GC::Ref<GC::Function<void()>> callback)
     notify_translation_progress();
 }
 
-NonnullRefPtr<Camera::CaptureStream::CreatePromise> PageClient::create_camera_capture_stream(StringView, Camera::StreamRequest, Camera::CaptureStream::FrameCallback)
+NonnullRefPtr<Camera::CaptureStream::CreatePromise> PageClient::create_camera_capture_stream(StringView, Camera::StreamRequest)
 {
     return Camera::CaptureStream::CreatePromise::rejected(Error::from_errno(EIO));
 }

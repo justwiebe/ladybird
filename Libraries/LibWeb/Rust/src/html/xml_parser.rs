@@ -18,7 +18,7 @@ use libweb_html_tokenizer::entities::named_character_reference_code_points;
 use libxml_rust::tape::kind;
 
 use crate::dom::attributes::release_qualified_name;
-use crate::dom::attributes::set_an_attribute_value;
+use crate::dom::attributes::{reserve_attributes, set_an_attribute_value};
 use crate::dom::character_data::replace_data;
 use crate::dom::element_factory::ElementRegistry;
 use crate::dom::element_factory::create_an_element;
@@ -361,7 +361,7 @@ impl<'a> XmlDocumentBuilder<'a> {
         //        marked as "already started" also.
         // AD-HOC: SVG script elements are processed like HTML script elements, since SVG defines them as equivalent.
         if script::is_script_element_class(class_id) && self.scripting_enabled {
-            script::set_parser_document(main_thread, element, self.document);
+            script::set_parser_document(main_thread, element, self.document, true);
             script::set_force_async(main_thread, element, false);
         }
 
@@ -402,6 +402,7 @@ impl<'a> XmlDocumentBuilder<'a> {
             assert!(validity == PreInsertValidity::Valid, "the parser appends a valid child");
         });
 
+        reserve_attributes(element, attributes.len());
         let xmlns_namespace = crate::namespace::XMLNS.clone();
         for &(attribute_row, value) in attributes {
             let name_string = rows.name(attribute_row);

@@ -41,6 +41,7 @@ use crate::html::devtools_object_table::{DebuggerObjectProperties, LoggedObjects
 use crate::html::environments::realm_execution_context_of_cell;
 use crate::html::scripts::javascript_state_of;
 use crate::html::timers::{GlobalTimersRef, timers_of, timers_of_window_if_any};
+use crate::html::window_proxy::web_html_window_proxy_window;
 use crate::internals::internal_animation_timeline::InternalAnimationTimeline;
 use crate::notifications_api::notification::Notification;
 use crate::service_worker::service_worker::ServiceWorker;
@@ -200,7 +201,7 @@ fn lent_report<R>(
         if !node_keys.is_empty() && value.is_object() {
             let object = value.as_object();
             if object.is_array_exotic_object() {
-                let length = get_own(cx, object, &PropertyKey::from_utf8("length")).as_f64();
+                let length = get_own(cx, object, const { &PropertyKey::from_constant_string("length") }).as_f64();
                 for index in 0..length as u64 {
                     let item = get_own(cx, object, &PropertyKey::from_number(index));
                     replace_node_ids(cx, item.as_object(), node_keys);
@@ -321,7 +322,11 @@ pub(crate) fn layout_memory_report<'w>(
     }
     let report = Object::create(vm, cx.realm(), None);
     report
-        .create_data_property_or_throw(vm, &PropertyKey::from_utf8("owners"), Value::from_object(owners))
+        .create_data_property_or_throw(
+            vm,
+            const { &PropertyKey::from_constant_string("owners") },
+            Value::from_object(owners),
+        )
         .expect("CreateDataPropertyOrThrow does not throw on a new ordinary object");
     define(report, "slots", memory.slots);
     define(report, "liveRows", memory.live_rows);
@@ -1025,6 +1030,15 @@ pub(crate) fn web_content_process_id(_this: &CppInterface, _cx: &BrandedCallCont
     Ok(std::process::id() as i32)
 }
 
+pub(crate) fn is_window_in_this_process(
+    _this: &CppInterface,
+    _cx: &BrandedCallContext<'_>,
+    window: CppInterface,
+) -> WebIdlResult<bool> {
+    // SAFETY: The WindowProxy object keeps its WindowProxy alive.
+    Ok(!unsafe { web_html_window_proxy_window(window_proxy_cell(window)) }.is_null())
+}
+
 pub(crate) fn force_parallel_layout(_this: &CppInterface, cx: &BrandedCallContext<'_>) -> WebIdlResult<()> {
     render_state_testing::force_parallel_layout(cx, associated_document(cx));
     Ok(())
@@ -1431,6 +1445,10 @@ pub(crate) fn dump_reported_session_history(
     cx: &BrandedCallContext<'_>,
 ) -> WebIdlResult<Utf16String> {
     Ok(request(cx, "reported-session-history", []))
+}
+
+pub(crate) fn get_echo_server_hostname(_this: &CppInterface, cx: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
+    Ok(request(cx, "echo-server-hostname", []))
 }
 
 pub(crate) fn dump_site_isolation_process_tree(
