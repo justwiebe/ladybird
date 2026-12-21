@@ -113,6 +113,8 @@ public:
     void show_downloads_popover(TakesKeyboard = TakesKeyboard::No);
     void update_downloads_button();
     void update_feedback_button();
+    // Elytra: The sidebar's footer holds only the space switcher, which leaves the feedback button to the Help menu.
+    void set_feedback_button_allowed(bool);
     void update_home_button();
     void update_extensions_button();
     void open_extension_popup(RemoteView const& owner_view, u64 view_id, String const& extension_id, QString const& extension_name, Gfx::IntSize page_size);
@@ -214,6 +216,8 @@ private:
 
     FeedbackButton* m_feedback_button { nullptr };
     QPointer<FeedbackPopover> m_feedback_popover;
+    // Elytra:
+    bool m_feedback_button_allowed { true };
 
     // The toolbar buttons of the extensions that are in the toolbar, next to the extensions button, which has the menu
     // of the others.

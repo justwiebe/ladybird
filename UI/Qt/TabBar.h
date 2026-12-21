@@ -543,6 +543,9 @@ private:
     void rebuild_layout();
     void rebuild_layout_for_horizontal_tabs();
     bool sidebar_toggle_stays_in_corner() const;
+    // Elytra:
+    bool shows_all_tabs_button() const;
+    bool elytra_toggle_starts_top_row() const;
     int sidebar_footer_reserved_height() const;
     bool bookmarks_are_in_sidebar() const;
     void place_all_tabs_and_sidebar_toggle();

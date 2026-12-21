@@ -2167,7 +2167,8 @@ void WindowToolbar::tab_settings_changed()
 void WindowToolbar::config_variable_changed(WebView::ConfigVariableID variable)
 {
     if (variable == WebView::ConfigVariableID::ShowFeedbackButton && m_feedback_button) {
-        auto show_button = Application::settings().config_variable_as_bool(variable);
+        // Elytra:
+        auto show_button = m_feedback_button_allowed && Application::settings().config_variable_as_bool(variable);
         if (!show_button && m_feedback_popover)
             m_feedback_popover->close();
         m_feedback_button->setVisible(show_button);
@@ -2266,6 +2267,15 @@ void WindowToolbar::update_downloads_popover()
 
     if (m_downloads_popover->set_downloads(RemoteDownloads::the().downloads_of_session(m_is_private)))
         position_downloads_popover();
+}
+
+// Elytra:
+void WindowToolbar::set_feedback_button_allowed(bool allowed)
+{
+    if (m_feedback_button_allowed == allowed)
+        return;
+    m_feedback_button_allowed = allowed;
+    config_variable_changed(WebView::ConfigVariableID::ShowFeedbackButton);
 }
 
 void WindowToolbar::update_feedback_button()

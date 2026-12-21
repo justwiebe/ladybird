@@ -237,6 +237,8 @@ static constexpr int LADYBIRD_BUTTONS_TRAILING_GAP = 24;
 //     header and the toolbar.
 static constexpr int SIDEBAR_TOGGLE_MINIMUM_GAP = 2;
 static constexpr int SIDEBAR_TOGGLE_PAGE_SIDE_MARGIN = 5;
+// Elytra: The room in the sidebar's toggle around its icon, which the top row leaves out of its gaps.
+static constexpr int ELYTRA_SIDEBAR_TOGGLE_ICON_PADDING = (VERTICAL_TABS_TOGGLE_BUTTON_SIZE - 16) / 2;
 static constexpr qreal HORIZONTAL_TAB_SEPARATOR_WIDTH = 1;
 static constexpr qreal HORIZONTAL_TAB_SEPARATOR_HEIGHT = 16;
 static constexpr int TAB_CONTENT_HORIZONTAL_INSET = 8;
@@ -4969,7 +4971,8 @@ void TabWidget::float_sidebar_buttons_while_toggling()
             return;
         m_floating_buttons_strip->hide();
         m_ladybird_button->show();
-        m_all_tabs_button->setVisible(m_show_all_tabs_button);
+        // Elytra:
+        m_all_tabs_button->setVisible(shows_all_tabs_button());
         return;
     }
 
@@ -5685,6 +5688,9 @@ int TabWidget::minimum_vertical_tabs_expanded_width() const
         + m_ladybird_button->sizeHint().width() + SIDEBAR_TOGGLE_PAGE_SIDE_MARGIN + vertical_tabs_side_margin(true);
     if (m_everything_in_sidebar) {
         top_row_width += SIDEBAR_TOGGLE_MINIMUM_GAP + WindowToolbar::navigation_buttons_width_in_sidebar();
+        // Elytra:
+        if (elytra_toggle_starts_top_row())
+            top_row_width += VERTICAL_TABS_TOGGLE_BUTTON_SIZE - ELYTRA_SIDEBAR_TOGGLE_ICON_PADDING + ALL_TABS_BUTTON_LEADING_GAP;
     } else {
         if (m_show_all_tabs_button)
             top_row_width += m_ladybird_buttons->layout()->spacing() + m_all_tabs_button->sizeHint().width();
@@ -5752,13 +5758,16 @@ void TabWidget::rebuild_layout()
     m_vertical_tabs_expanded_width = clamp(m_vertical_tabs_expanded_width, minimum_vertical_tabs_expanded_width(), VERTICAL_TABS_MAX_EXPANDED_WIDTH);
     update_toolbar_window_controls_visibility();
     m_toolbar->set_arrangement(toolbar_is_in_sidebar() ? ToolbarArrangement::Sidebar : ToolbarArrangement::Row, window_controls_are_on_left(), SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
+    // Elytra:
+    m_toolbar->set_feedback_button_allowed(!is_arc_layout());
 
     // Keep room for the All Tabs button while a picture stands in for it during a sidebar animation.
     auto all_tabs_button_size_policy = m_all_tabs_button->sizePolicy();
-    all_tabs_button_size_policy.setRetainSizeWhenHidden(m_show_all_tabs_button);
+    // Elytra:
+    all_tabs_button_size_policy.setRetainSizeWhenHidden(shows_all_tabs_button());
     m_all_tabs_button->setSizePolicy(all_tabs_button_size_policy);
     place_all_tabs_and_sidebar_toggle();
-    m_all_tabs_button->setVisible(m_show_all_tabs_button);
+    m_all_tabs_button->setVisible(shows_all_tabs_button());
     if (m_tab_bar->tab_layout() == TabLayout::Horizontal)
         m_vertical_tabs_toggle_button->hide();
 
@@ -6044,7 +6053,21 @@ void TabWidget::update_all_tabs_entries()
 // With everything in the sidebar, its toggle keeps to the bottom left corner, open or collapsed and all the way between.
 bool TabWidget::sidebar_toggle_stays_in_corner() const
 {
-    return m_everything_in_sidebar && m_vertical_tabs_enabled;
+    // Elytra: The toggle is in the sidebar's top row instead, and the bookmarks button, which follows it, is gone.
+    return m_everything_in_sidebar && m_vertical_tabs_enabled && !is_arc_layout();
+}
+
+// Elytra: The footer holds only the space switcher, so the all-tabs button is hidden. Its shortcut and menu item still
+// show the list.
+bool TabWidget::shows_all_tabs_button() const
+{
+    return m_show_all_tabs_button && !is_arc_layout();
+}
+
+// Elytra:
+bool TabWidget::elytra_toggle_starts_top_row() const
+{
+    return is_arc_layout() && m_show_sidebar_button;
 }
 
 bool TabWidget::bookmarks_are_in_sidebar() const
@@ -6120,7 +6143,8 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
     // the sidebar toggle, clicks go through it to the toggle.
     auto bookmarks_travel = toggle_moves_toolbar();
     m_bookmarks_menu_button->setAttribute(Qt::WA_TransparentForMouseEvents, bookmarks_travel);
-    if ((!toolbar_is_in_sidebar() || bookmarks_travel) && m_bookmarks_menu_button->parentWidget() != m_vertical_tab_bar_column)
+    // Elytra:
+    if ((!toolbar_is_in_sidebar() || bookmarks_travel || is_arc_layout()) && m_bookmarks_menu_button->parentWidget() != m_vertical_tab_bar_column)
         m_bookmarks_menu_button->setParent(m_vertical_tab_bar_column);
 
     if (m_tab_bar->tab_layout() != TabLayout::Horizontal && vertical_tabs_are_on_right()) {
@@ -6151,7 +6175,15 @@ void TabWidget::place_all_tabs_and_sidebar_toggle()
         m_toolbar->set_sidebar_footer_leading_room(sidebar_first_footer_button_x() - vertical_tabs_side_margin(true));
     }
 
-    if (!toolbar_is_in_sidebar()) {
+    // Elytra: The footer keeps the same inset at both ends, so the space switcher is centered in it. Favorites take the
+    //         bookmarks button's place.
+    if (is_arc_layout()) {
+        m_toolbar->set_sidebar_footer_leading_room(SIDEBAR_CONTENT_INSET - vertical_tabs_side_margin(true));
+        m_bookmarks_menu_button->hide();
+    }
+
+    // Elytra: The hidden all-tabs button waits beside the Ladybird button.
+    if (!toolbar_is_in_sidebar() || is_arc_layout()) {
         if (m_all_tabs_button->parentWidget() != m_ladybird_buttons) {
             m_all_tabs_button->setParent(m_ladybird_buttons);
             m_ladybird_buttons->layout()->addWidget(m_all_tabs_button);
@@ -6273,6 +6305,13 @@ void TabWidget::rebuild_layout_for_vertical_tabs()
                     top_row_layout->addWidget(m_window_controls, 0, Qt::AlignVCenter);
                     ladybird_leading_room -= m_window_controls->sizeHint().width();
                 }
+            }
+
+            // Elytra: The sidebar's toggle starts the top row, beside the traffic lights, as in Arc.
+            if (elytra_toggle_starts_top_row()) {
+                top_row_layout->addSpacing(max(0, ladybird_leading_room + LADYBIRD_BUTTON_FOCUS_RING_ROOM - ELYTRA_SIDEBAR_TOGGLE_ICON_PADDING));
+                top_row_layout->addWidget(m_vertical_tabs_toggle_button, 0, Qt::AlignVCenter);
+                ladybird_leading_room = ALL_TABS_BUTTON_LEADING_GAP - LADYBIRD_BUTTON_FOCUS_RING_ROOM;
             }
 
             top_row_layout->addSpacing(ladybird_leading_room);

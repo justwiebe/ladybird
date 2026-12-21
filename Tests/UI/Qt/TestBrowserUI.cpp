@@ -1298,6 +1298,56 @@ TEST_CASE(arc_layout_folders_hold_pinned_tabs)
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
+// In the Elytra layout, the sidebar's footer holds only the space switcher, and the sidebar's toggle starts its top row.
+TEST_CASE(elytra_sidebar_footer_holds_only_the_space_switcher)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Arc);
+    auto& window = Application::the().new_window({ URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.arc_sidebar_is_active(); }));
+
+    auto& footer = window.toolbar().sidebar_footer();
+    auto* column = window.findChild<QWidget*>("LadybirdVerticalTabBar");
+    auto* toggle = window.findChild<QToolButton*>("LadybirdVerticalTabsToggleButton");
+    auto* all_tabs = window.findChild<QToolButton*>("LadybirdAllTabsButton");
+    auto* bookmarks = window.findChild<QToolButton*>("LadybirdSidebarBookmarksButton");
+    auto* feedback = window.findChild<QToolButton*>("LadybirdFeedbackButton");
+    VERIFY(column && toggle && all_tabs && bookmarks);
+
+    auto shows_in_footer = [&](QWidget* widget) {
+        return widget && footer.isAncestorOf(widget) && !widget->isHidden();
+    };
+    VERIFY(QTest::qWaitFor([&] {
+        return AK::any_of(footer.findChildren<QWidget*>(Qt::FindDirectChildrenOnly), [](auto* widget) {
+            return widget->accessibleName() == "Spaces" && !widget->isHidden();
+        });
+    }));
+    EXPECT(!shows_in_footer(all_tabs));
+    EXPECT(!shows_in_footer(toggle));
+    EXPECT(all_tabs->isHidden());
+    EXPECT(bookmarks->isHidden());
+    EXPECT(!shows_in_footer(feedback));
+    if (feedback)
+        EXPECT(feedback->isHidden());
+
+    // The toggle sits in the sidebar's top row, above the footer, and still hides and shows the sidebar.
+    EXPECT_EQ(toggle->parentWidget(), column);
+    EXPECT(!toggle->isHidden());
+    VERIFY(QTest::qWaitFor([&] { return toggle->geometry().bottom() < footer.geometry().top(); }));
+    toggle->click();
+    EXPECT(!Application::settings().tab_settings().vertical_tabs_expanded);
+    toggle->click();
+    EXPECT(Application::settings().tab_settings().vertical_tabs_expanded);
+
+    // The other layouts show the all-tabs and feedback buttons again.
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    VERIFY(QTest::qWaitFor([&] { return !window.arc_sidebar_is_active(); }));
+    EXPECT_EQ(all_tabs->isHidden(), !Application::settings().appearance().show_all_tabs_button);
+    if (feedback)
+        EXPECT_EQ(feedback->isHidden(), !Application::settings().config_variable_as_bool(WebView::ConfigVariableID::ShowFeedbackButton));
+
+    window.close();
+}
+
 TEST_CASE(elytra_spaces_each_show_their_own_tabs)
 {
     set_sidebar_layout(WebView::SidebarLayout::Arc);
