@@ -847,6 +847,8 @@ TEST_CASE(elytra_address_field_focus_opens_the_command_bar)
     EXPECT(!bar->isVisible());
     EXPECT_EQ(window.tab_count(), 2);
 
+    // NB: The tab is at about:blank until the new tab page starts to load, and only the latter's address is never shown.
+    VERIFY(QTest::qWaitFor([&] { return Application::settings().is_builtin_new_tab_page(blank->url()); }));
     // In a window that isn't active, it opens once the window is.
     blank->focus_location_editor();
     EXPECT(!bar->isVisible());
