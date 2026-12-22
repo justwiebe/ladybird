@@ -25,7 +25,7 @@
 #include <UI/Qt/WebContentView.h>
 
 #include <QAction>
-#include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QFrame>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -35,6 +35,7 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QVBoxLayout>
+#include <QtMath>
 
 namespace Ladybird {
 
@@ -56,6 +57,41 @@ static constexpr int LIST_MAX_HEIGHT = 9 * ROW_HEIGHT;
 static constexpr size_t RESULT_LIMIT = 8;
 static constexpr size_t TAB_RESULT_LIMIT = 200;
 static constexpr size_t SUGGESTION_LIMIT = 8;
+
+// NB: A text's width is rarely a whole number of pixels, and a text elides once it's a fraction of one too wide, so the
+//     width is rounded up. QFontMetrics rounds it to the nearest pixel, which leaves half of the texts too little room.
+static int width_of_text(QString const& text, QFont const& font)
+{
+    return text.isEmpty() ? 0 : qCeil(QFontMetricsF(font).horizontalAdvance(text));
+}
+
+ElytraCommandBarRowLayout lay_out_elytra_command_bar_row(QRect const& room, QString const& title, QString const& detail, QString const& trailing, QFont const& title_font, QFont const& detail_font)
+{
+    auto elide = [](QString const& text, QFont const& font, Qt::TextElideMode mode, int width) {
+        return width_of_text(text, font) <= width ? text : QFontMetricsF(font).elidedText(text, mode, width);
+    };
+
+    ElytraCommandBarRowLayout row;
+    auto x = room.left();
+    auto right = room.right() + 1;
+
+    if (auto width = min(width_of_text(trailing, detail_font), room.width() / 3); width > 0) {
+        row.trailing = elide(trailing, detail_font, Qt::ElideRight, width);
+        row.trailing_rect = QRect(right - width, room.top(), width, room.height());
+        right -= width + ROW_GAP;
+    }
+
+    auto title_width = min(width_of_text(title, title_font), detail.isEmpty() ? right - x : (right - x) * 2 / 3);
+    row.title = elide(title, title_font, Qt::ElideRight, title_width);
+    row.title_rect = QRect(x, room.top(), title_width, room.height());
+    x += title_width + ROW_GAP;
+
+    if (!detail.isEmpty() && right > x) {
+        row.detail = elide(detail, detail_font, Qt::ElideMiddle, right - x);
+        row.detail_rect = QRect(x, room.top(), right - x, room.height());
+    }
+    return row;
+}
 
 struct ElytraCommandBarRow {
     QIcon icon;
@@ -111,8 +147,6 @@ private:
         title_font.setPixelSize(13);
         auto detail_font = font();
         detail_font.setPixelSize(12);
-        QFontMetrics title_metrics(title_font);
-        QFontMetrics detail_metrics(detail_font);
 
         for (size_t index = 0; index < m_rows.size(); ++index) {
             auto const& row = m_rows[index];
@@ -139,28 +173,16 @@ private:
             }
             x += ROW_ICON_SIZE + ROW_GAP;
 
-            auto right = rect.right() + 1 - ROW_HORIZONTAL_PADDING;
-            auto available = right - x;
-            auto trailing_width = row.trailing.isEmpty() ? 0 : min(detail_metrics.horizontalAdvance(row.trailing), available / 3);
-            if (trailing_width > 0) {
-                painter.setFont(detail_font);
-                painter.setPen(row.is_command ? panel.shortcut : panel.muted);
-                painter.drawText(QRect(right - trailing_width, rect.top(), trailing_width, rect.height()), Qt::AlignVCenter | Qt::AlignRight,
-                    detail_metrics.elidedText(row.trailing, Qt::ElideRight, trailing_width));
-                right -= trailing_width + ROW_GAP;
-            }
-
-            auto title_width = min(title_metrics.horizontalAdvance(row.title), row.detail.isEmpty() ? right - x : (right - x) * 2 / 3);
+            QRect room { x, rect.top(), rect.right() + 1 - ROW_HORIZONTAL_PADDING - x, rect.height() };
+            auto text = lay_out_elytra_command_bar_row(room, row.title, row.detail, row.trailing, title_font, detail_font);
+            painter.setFont(detail_font);
+            painter.setPen(row.is_command ? panel.shortcut : panel.muted);
+            painter.drawText(text.trailing_rect, Qt::AlignVCenter | Qt::AlignRight, text.trailing);
+            painter.setPen(panel.muted);
+            painter.drawText(text.detail_rect, Qt::AlignVCenter | Qt::AlignLeft, text.detail);
             painter.setFont(title_font);
             painter.setPen(panel.text);
-            painter.drawText(QRect(x, rect.top(), title_width, rect.height()), Qt::AlignVCenter | Qt::AlignLeft, title_metrics.elidedText(row.title, Qt::ElideRight, title_width));
-            x += title_width + ROW_GAP;
-
-            if (!row.detail.isEmpty() && right > x) {
-                painter.setFont(detail_font);
-                painter.setPen(panel.muted);
-                painter.drawText(QRect(x, rect.top(), right - x, rect.height()), Qt::AlignVCenter | Qt::AlignLeft, detail_metrics.elidedText(row.detail, Qt::ElideMiddle, right - x));
-            }
+            painter.drawText(text.title_rect, Qt::AlignVCenter | Qt::AlignLeft, text.title);
         }
     }
 

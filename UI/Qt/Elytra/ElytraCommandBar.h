@@ -13,9 +13,12 @@
 #include <UI/Qt/Popover.h>
 
 #include <QPointer>
+#include <QRect>
+#include <QString>
 
 class QAction;
 class QEvent;
+class QFont;
 class QLineEdit;
 class QScrollArea;
 
@@ -101,6 +104,18 @@ private:
     Vector<WebView::ElytraCommandBarResult> m_results;
     bool m_selection_is_explicit { false };
 };
+
+// Where the texts of a row go in the room it has for them, and what is left of them there. The trailing text sits at the
+// end, in a third of the room at most, and a text elides only once it is wider than the room it can have.
+struct ElytraCommandBarRowLayout {
+    QString title;
+    QRect title_rect;
+    QString detail;
+    QRect detail_rect;
+    QString trailing;
+    QRect trailing_rect;
+};
+ElytraCommandBarRowLayout lay_out_elytra_command_bar_row(QRect const& room, QString const& title, QString const& detail, QString const& trailing, QFont const& title_font, QFont const& detail_font);
 
 // Hooks for the application's actions.
 // In the Elytra layout, Ctrl/Cmd+T opens the Command Bar, and New Tab, for a blank tab, moves to Ctrl/Cmd+Alt+N.

@@ -25,6 +25,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -589,6 +590,43 @@ TEST_CASE(elytra_command_bar_runs_commands)
     MUST(store.remove_space(work));
     Application::the().sidebar_items_changed();
     set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+// A row's texts only elide once they're wider than the room they can have, whatever fraction of a pixel they measure.
+TEST_CASE(elytra_command_bar_rows_elide_only_texts_without_room)
+{
+    auto title_font = QApplication::font();
+    title_font.setPixelSize(13);
+    auto detail_font = QApplication::font();
+    detail_font.setPixelSize(12);
+    QRect room { 36, 0, 580, 34 };
+
+    for (auto const* title : { "Add to Favorites", "Clear Browsing Data…", "Clear Today", "Close Current Window", "Close Tab", "Command Bar…", "Copy URL", "Downloads", "Appearance: Dark" }) {
+        for (auto const* trailing : { "⇧⌘W", "⌥⌘L", "⇧⌘⌫", "Ctrl+Shift+W", "Switch to Tab · Work", "" }) {
+            for (auto const* detail : { "example.com/a/page", "" }) {
+                auto row = lay_out_elytra_command_bar_row(room, title, detail, trailing, title_font, detail_font);
+                EXPECT_EQ(row.title, QString(title));
+                EXPECT_EQ(row.trailing, QString(trailing));
+                EXPECT_EQ(row.detail, QString(detail));
+            }
+        }
+    }
+
+    // A text that is too long elides, and stays clear of the one after it.
+    QString long_text = QString("A very long title ").repeated(20);
+    auto row = lay_out_elytra_command_bar_row(room, long_text, {}, "⇧⌘W", title_font, detail_font);
+    EXPECT(row.title.endsWith("…"));
+    EXPECT_EQ(row.trailing, "⇧⌘W");
+    EXPECT(row.title_rect.right() < row.trailing_rect.left());
+    EXPECT(QFontMetricsF(title_font).horizontalAdvance(row.title) <= row.title_rect.width());
+
+    row = lay_out_elytra_command_bar_row(room, long_text, long_text, long_text, title_font, detail_font);
+    EXPECT(row.title.endsWith("…"));
+    EXPECT(row.detail.contains("…"));
+    EXPECT(row.trailing.endsWith("…"));
+    EXPECT(row.title_rect.right() < row.detail_rect.left());
+    EXPECT(row.detail_rect.right() < row.trailing_rect.left());
+    EXPECT(room.contains(row.trailing_rect));
 }
 
 // The other layouts keep Ctrl/Cmd+T for a blank tab, and have no Command Bar.
