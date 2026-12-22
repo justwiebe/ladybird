@@ -20,6 +20,7 @@ namespace WebView {
 static constexpr u32 SIDEBAR_SCHEMA_BASELINE_VERSION = 1u;
 static constexpr u32 SIDEBAR_SCHEMA_SPACES_VERSION = 2u;
 static constexpr u32 SIDEBAR_SCHEMA_TAB_ITEMS_VERSION = 3u;
+static constexpr u32 SIDEBAR_SCHEMA_TAB_SPLITS_VERSION = 4u;
 
 // Before the store kept which item each tab shows, the session's tabs did, in a column that took the Sessions schema to
 // this version, past the version 14 that upstream's Sessions schema had then.
@@ -119,6 +120,19 @@ ErrorOr<Database::MigrationOutcome> SidebarStore::migrate_schema(Database::Datab
                 CREATE TABLE IF NOT EXISTS SidebarTabItems (
                     session_tab_id INTEGER PRIMARY KEY,
                     item_id INTEGER NOT NULL
+                );
+            )#"sv,
+        },
+        // Which split each tab of the session is a pane of, by the session store's key for the tab.
+        {
+            .version = SIDEBAR_SCHEMA_TAB_SPLITS_VERSION,
+            .sql = R"#(
+                CREATE TABLE IF NOT EXISTS SidebarTabSplits (
+                    session_tab_id INTEGER PRIMARY KEY,
+                    split_id INTEGER NOT NULL,
+                    place INTEGER NOT NULL,
+                    share INTEGER NOT NULL,
+                    is_stacked INTEGER NOT NULL DEFAULT 0
                 );
             )#"sv,
         },
@@ -222,6 +236,17 @@ ErrorOr<NonnullOwnPtr<SidebarStore>> SidebarStore::create(Database::Database& da
     statements.delete_tab_item = TRY(database.prepare_statement("DELETE FROM SidebarTabItems WHERE session_tab_id = ?;"sv));
     statements.list_tab_items = TRY(database.prepare_statement("SELECT session_tab_id, item_id FROM SidebarTabItems;"sv));
 
+    statements.upsert_tab_split = TRY(database.prepare_statement(R"#(
+        INSERT INTO SidebarTabSplits (session_tab_id, split_id, place, share, is_stacked) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(session_tab_id) DO UPDATE SET
+            split_id = excluded.split_id,
+            place = excluded.place,
+            share = excluded.share,
+            is_stacked = excluded.is_stacked;
+    )#"sv));
+    statements.delete_tab_split = TRY(database.prepare_statement("DELETE FROM SidebarTabSplits WHERE session_tab_id = ?;"sv));
+    statements.list_tab_splits = TRY(database.prepare_statement("SELECT session_tab_id, split_id, place, share, is_stacked FROM SidebarTabSplits;"sv));
+
     auto store = adopt_own(*new SidebarStore { database, move(statements) });
     store->load_spaces();
     store->load_items();
@@ -306,6 +331,19 @@ void SidebarStore::load_session_spaces()
         m_statements.list_tab_items,
         [&](auto statement_id) -> ErrorOr<void> {
             m_tab_items.set(m_database->result_column<i64>(statement_id, 0), m_database->result_column<i64>(statement_id, 1));
+            return {};
+        });
+    m_database->execute_statement(
+        m_statements.list_tab_splits,
+        [&](auto statement_id) -> ErrorOr<void> {
+            SidebarTabSplit split {
+                .split_id = m_database->result_column<i64>(statement_id, 1),
+                .place = m_database->result_column<i64>(statement_id, 2),
+                .share = m_database->result_column<i64>(statement_id, 3),
+                .is_stacked = m_database->result_column<bool>(statement_id, 4),
+            };
+            m_last_used_split_id = max(m_last_used_split_id, split.split_id);
+            m_tab_splits.set(m_database->result_column<i64>(statement_id, 0), split);
             return {};
         });
 }
@@ -836,6 +874,27 @@ void SidebarStore::set_tab_item(SidebarSessionTabKey tab, Optional<SidebarItemId
     warn_of_store_write_failure("sidebar"sv, s_has_warned_of_write_failure, result);
 }
 
+Optional<SidebarTabSplit> SidebarStore::tab_split(SidebarSessionTabKey tab) const
+{
+    return m_tab_splits.get(tab).copy();
+}
+
+void SidebarStore::set_tab_split(SidebarSessionTabKey tab, Optional<SidebarTabSplit> split)
+{
+    if (m_tab_splits.get(tab).copy() == split)
+        return;
+    if (split.has_value())
+        m_tab_splits.set(tab, *split);
+    else
+        m_tab_splits.remove(tab);
+    if (!m_database)
+        return;
+    auto result = split.has_value()
+        ? m_database->try_execute_statement(m_statements.upsert_tab_split, {}, tab, split->split_id, split->place, split->share, split->is_stacked)
+        : m_database->try_execute_statement(m_statements.delete_tab_split, {}, tab);
+    warn_of_store_write_failure("sidebar"sv, s_has_warned_of_write_failure, result);
+}
+
 void SidebarStore::forget_session_keys_except(HashTable<SidebarSessionWindowKey> const& windows, HashTable<SidebarSessionTabKey> const& tabs)
 {
     Vector<SidebarSessionWindowKey> gone_windows;
@@ -853,6 +912,13 @@ void SidebarStore::forget_session_keys_except(HashTable<SidebarSessionWindowKey>
         if (!tabs.contains(entry.key))
             gone_tab_items.append(entry.key);
     }
+    Vector<SidebarSessionTabKey> gone_tab_splits;
+    for (auto const& entry : m_tab_splits) {
+        if (!tabs.contains(entry.key))
+            gone_tab_splits.append(entry.key);
+    }
+    for (auto tab : gone_tab_splits)
+        set_tab_split(tab, {});
     for (auto window : gone_windows)
         m_window_spaces.remove(window);
     for (auto tab : gone_tabs)

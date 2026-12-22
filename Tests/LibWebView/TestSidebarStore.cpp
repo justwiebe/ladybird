@@ -445,7 +445,7 @@ TEST_CASE(a_version_1_database_migrates_to_spaces)
     MUST(database->execute_raw("INSERT INTO SidebarItems (id, space_id, kind, title, home_url, item_order) VALUES (1, 1, 0, 'Docs', 'https://docs.example/', 0), (2, 0, 0, 'Mail', 'https://mail.example/', 0), (3, 7, 0, 'Lost', 'https://lost.example/', 0);"sv));
 
     auto store = create_store(database);
-    EXPECT_EQ(MUST(database->schema_version("Sidebar"sv)), Optional<u32> { 3u });
+    EXPECT_EQ(MUST(database->schema_version("Sidebar"sv)), Optional<u32> { 4u });
     EXPECT_EQ(store->spaces().size(), 1u);
     EXPECT_EQ(store->first_space_id(), WebView::DEFAULT_SIDEBAR_SPACE_ID);
     EXPECT_EQ(store->item(1)->space_id, WebView::DEFAULT_SIDEBAR_SPACE_ID);
@@ -513,4 +513,71 @@ TEST_CASE(tab_items_move_out_of_the_sessions_schema)
     MUST(database->execute_raw("UPDATE SchemaVersions SET version = 15 WHERE store = 'Sessions';"sv));
     EXPECT_EQ(MUST(SidebarStore::migrate_schema(database)), Database::MigrationOutcome::Success);
     EXPECT_EQ(MUST(database->schema_version("Sessions"sv)), Optional<u32> { 15u });
+}
+
+TEST_CASE(tabs_keep_their_places_in_splits)
+{
+    WebView::SidebarTabSplit left { .split_id = 0, .place = 0, .share = 7000, .is_stacked = false };
+    WebView::SidebarTabSplit right { .split_id = 0, .place = 1, .share = 3000, .is_stacked = false };
+
+    auto database = create_database();
+    {
+        auto store = create_store(database);
+        left.split_id = right.split_id = store->new_split_id();
+        store->set_tab_split(100, left);
+        store->set_tab_split(101, right);
+        store->set_tab_split(102, right);
+        store->set_tab_split(102, {});
+        left.share = 6000;
+        left.is_stacked = true;
+        store->set_tab_split(100, left);
+    }
+
+    auto store = create_store(database);
+    EXPECT(store->tab_split(100) == left);
+    EXPECT(store->tab_split(101) == right);
+    EXPECT(!store->tab_split(102).has_value());
+    // A new split never gets the ID of one that the store remembers.
+    EXPECT(store->new_split_id() > left.split_id);
+
+    // The tabs that the session no longer has are forgotten.
+    HashTable<WebView::SidebarSessionTabKey> tabs;
+    tabs.set(100);
+    store->forget_session_keys_except({}, tabs);
+    EXPECT(!store->tab_split(101).has_value());
+
+    auto reopened = create_store(database);
+    EXPECT(reopened->tab_split(100) == left);
+    EXPECT(!reopened->tab_split(101).has_value());
+}
+
+TEST_CASE(a_version_3_database_migrates_to_splits)
+{
+    auto database = create_database();
+    auto migrations = to_array<Database::Migration>({
+        { .version = 3, .sql = R"#(
+            CREATE TABLE SidebarItems (id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL DEFAULT 0, parent_folder_id INTEGER NOT NULL DEFAULT 0, kind INTEGER NOT NULL, title TEXT NOT NULL, home_url TEXT NOT NULL, icon BLOB, item_order INTEGER NOT NULL, collapsed INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE SidebarSpaces (id INTEGER PRIMARY KEY, name TEXT NOT NULL, icon TEXT NOT NULL DEFAULT '', color TEXT NOT NULL DEFAULT '', space_order INTEGER NOT NULL);
+            CREATE TABLE SidebarWindowSpaces (session_window_id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL);
+            CREATE TABLE SidebarTabSpaces (session_tab_id INTEGER PRIMARY KEY, space_id INTEGER NOT NULL);
+            CREATE TABLE SidebarTabItems (session_tab_id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL);
+        )#"sv },
+    });
+    EXPECT_EQ(MUST(database->migrate("Sidebar"sv, migrations)), Database::MigrationOutcome::Success);
+    MUST(database->execute_raw(R"#(
+        INSERT INTO SidebarSpaces (id, name, space_order) VALUES (1, 'Personal', 0), (2, 'Work', 1);
+        INSERT INTO SidebarItems (id, space_id, kind, title, home_url, item_order) VALUES (1, 2, 0, 'Docs', 'https://docs.example/', 0);
+        INSERT INTO SidebarTabSpaces (session_tab_id, space_id) VALUES (100, 2);
+        INSERT INTO SidebarTabItems (session_tab_id, item_id) VALUES (101, 1);
+    )#"sv));
+
+    auto store = create_store(database);
+    EXPECT_EQ(MUST(database->schema_version("Sidebar"sv)), Optional<u32> { 4u });
+    EXPECT_EQ(store->spaces().size(), 2u);
+    EXPECT_EQ(store->item(1)->space_id, 2);
+    EXPECT_EQ(store->tab_space(100), 2);
+    EXPECT_EQ(store->tab_item(101), 1);
+    EXPECT(!store->tab_split(100).has_value());
+    store->set_tab_split(100, WebView::SidebarTabSplit { .split_id = store->new_split_id(), .place = 0, .share = 5000 });
+    EXPECT_EQ(create_store(database)->tab_split(100)->split_id, 1);
 }

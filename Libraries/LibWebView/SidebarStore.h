@@ -95,6 +95,19 @@ struct WEBVIEW_API SidebarSpace {
 using SidebarSessionWindowKey = i64;
 using SidebarSessionTabKey = i64;
 
+// A tab's place in a split, whose panes are the tabs with the same split ID.
+struct SidebarTabSplit {
+    bool operator==(SidebarTabSplit const&) const = default;
+
+    i64 split_id { 0 };
+    // The pane's place in the split, from 0.
+    i64 place { 0 };
+    // How large the pane is, next to the shares of the split's other panes.
+    i64 share { 0 };
+    // Whether the panes lie on top of each other, rather than side by side.
+    bool is_stacked { false };
+};
+
 // Holds the tree of Favorites and pinned items, in memory and, unless it is memory only, in the database, which every
 // change is written to at once.
 class WEBVIEW_API SidebarStore {
@@ -180,6 +193,11 @@ public:
     // Which Favorite or pinned item each tab of the session shows, so that launch restore brings the tab back showing it.
     Optional<SidebarItemId> tab_item(SidebarSessionTabKey) const;
     void set_tab_item(SidebarSessionTabKey, Optional<SidebarItemId>);
+    // Which split each tab of the session is a pane of, so that launch restore brings the split back.
+    Optional<SidebarTabSplit> tab_split(SidebarSessionTabKey) const;
+    void set_tab_split(SidebarSessionTabKey, Optional<SidebarTabSplit>);
+    // An ID that no split has had while the store was open, nor any split that it remembers.
+    i64 new_split_id() { return ++m_last_used_split_id; }
     // Forgets the windows and tabs that the session no longer has.
     void forget_session_keys_except(HashTable<SidebarSessionWindowKey> const& windows, HashTable<SidebarSessionTabKey> const& tabs);
 
@@ -204,6 +222,9 @@ private:
         Database::StatementID upsert_tab_item { 0 };
         Database::StatementID delete_tab_item { 0 };
         Database::StatementID list_tab_items { 0 };
+        Database::StatementID upsert_tab_split { 0 };
+        Database::StatementID delete_tab_split { 0 };
+        Database::StatementID list_tab_splits { 0 };
     };
 
     static ErrorOr<void> take_tab_items_from_sessions_schema(Database::Database&);
@@ -243,6 +264,8 @@ private:
     HashMap<SidebarSessionWindowKey, SidebarSpaceId> m_window_spaces;
     HashMap<SidebarSessionTabKey, SidebarSpaceId> m_tab_spaces;
     HashMap<SidebarSessionTabKey, SidebarItemId> m_tab_items;
+    HashMap<SidebarSessionTabKey, SidebarTabSplit> m_tab_splits;
+    i64 m_last_used_split_id { 0 };
 };
 
 }
