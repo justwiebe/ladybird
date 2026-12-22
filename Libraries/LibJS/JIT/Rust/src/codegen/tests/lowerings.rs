@@ -1340,6 +1340,9 @@ fn fake_object_layout() -> RuntimeLayout {
         typed_array_cached_data_offset: 32,
         typed_array_cached_data_offset_invalid: u64::MAX,
         typed_array_array_length: 40,
+        typed_array_byte_offset: 56,
+        typed_array_viewed_array_buffer: 64,
+        array_buffer_shared_store_data_offset: 72,
         typed_array_kind: 48,
         typed_array_kind_uint8: 0,
         typed_array_kind_uint8_clamped: 1,
@@ -1442,6 +1445,7 @@ fn fake_object_layout() -> RuntimeLayout {
         class_cell_size: 0,
         class_object_methods: 8,
         object_methods_get_prototype_of: 0,
+        object_methods_is_extensible: 0,
         object_methods_is_cacheable_for_property_absence: 0,
         // NB: Tests that look in the VM's keyed lookup cache set its entries.
         keyed_lookup_cache_entries: 0,

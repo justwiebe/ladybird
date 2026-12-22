@@ -55,7 +55,7 @@ void AudioFrameFanout::deliver(float const* samples, size_t frame_count, u8 chan
         return;
 
     auto sample_count = frame_count * channel_count;
-    if (m_silenced.load(AK::MemoryOrder::memory_order_relaxed)) {
+    if (is_silenced()) {
         // A muted or disabled track delivers silence in the same shape as the live signal,
         // so consumers keep observing the track's timing and format.
         // https://w3c.github.io/mediacapture-main/#dfn-enabled
@@ -148,15 +148,16 @@ void TrackMedia::remove_ended_callback(EndedCallbackId id)
 void TrackMedia::share_source_with_clone(TrackMedia& clone)
 {
     auto clone_is_live = clone.m_track->track_ready_state() == MediaStreamTrackState::Live;
+    clone.m_capture_device_kind = m_capture_device_kind;
     clone.m_platform_device_id = m_platform_device_id;
 
-    // NB: The tracks of a microphone or a camera end when the permission is taken away; the clone of such a track ends
-    //     with it.
+    // NB: The tracks of a microphone or a camera end when the permission is taken away, and those of a display when
+    //     their document unloads; the clone of such a track ends with it.
     if (auto media_devices = m_media_devices.ptr()) {
         media_devices->track_was_cloned({}, *clone.m_track);
         clone.m_media_devices = m_media_devices;
     }
-    if (clone_is_live && m_track->is_audio() && m_platform_device_id.has_value())
+    if (clone_is_live && m_capture_device_kind == CaptureDeviceKind::Microphone)
         clone.start_audio_capture();
     // NB: The clone shows the source's latest picture without waiting for a new one.
     if (clone_is_live && m_video_picture_source)
@@ -167,8 +168,9 @@ void TrackMedia::share_source_with_clone(TrackMedia& clone)
         clone.set_encoded_video_source(*m_encoded_video_source);
 }
 
-void TrackMedia::set_media_devices(Badge<MediaDevices>, MediaDevices& media_devices, Utf16String platform_device_id)
+void TrackMedia::set_media_devices(Badge<MediaDevices>, MediaDevices& media_devices, CaptureDeviceKind capture_device_kind, Optional<Utf16String> platform_device_id)
 {
+    m_capture_device_kind = capture_device_kind;
     m_platform_device_id = move(platform_device_id);
     m_media_devices = media_devices;
 }

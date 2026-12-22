@@ -1,6 +1,47 @@
 # Elytra layout
 
-The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. It is the default for new profiles in this fork; settings files that already hold tab settings keep their layout. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Elytra", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on (spaces, the Command Bar and Peek), and follows Quiet's rules unless it says otherwise.
+The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. It is the default for new profiles in this fork; settings files that already hold tab settings keep their layout. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Elytra", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. This document describes what the layout adds to [QuietDesign.md](QuietDesign.md), and follows Quiet's rules unless it says otherwise.
+
+## The sidebar and the page card
+
+Open, it is Quiet's "Everything in the sidebar" layout (always on the left), with the page as an inset card: 8 px of `sidebar` color around the page area on every side, 8 px page corners, and no `divider` line between the sidebar and the page, as the margin parts them. Hiding the sidebar hides all of the chrome: no toolbar row, no rail and, on macOS, no traffic lights. The page fills the window edge to edge, without the card. When the pointer comes within 6 px of the window's left edge, anywhere along it, the whole open sidebar (traffic lights, navigation buttons, address field, pinned tabs, tabs and footer) slides out over the page after the hover-expand delay. It lies over the page without moving it, with a `divider` line along its edge and, on macOS, the Popover shadow. The traffic lights show once it is all the way out. It slides away once the pointer leaves it, unless one of its menus or panels is open or its address field has the focus. ⌘L brings it out at once with the field focused. Show or hide sidebar, and the toggle in its bottom left corner, dock it beside the page or hide it again. Expand on hover is always on in this layout, so Settings doesn't show that switch with it. In full screen, the page fills the window, without the card. On macOS, the page's corners are only rounded while the page layer shows it; where Qt paints the page (while switching tabs, under overlays) and on Linux and Windows for now, they are square inside the margin. With the sidebar hidden, the window has no empty chrome to drag it by, so it moves by the sidebar that slides out.
+
+In Settings → Appearance → Layout, Elytra takes the place of Quiet's third card, "Everything in the sidebar", and its picture draws the page as an inset card. The window's context menu offers it under Tab Layout too. Settings saved with the old Everything in the sidebar layout get Elytra.
+
+### Sections
+
+Below the address field, the sidebar of Elytra has three sections, as in Arc. **Favorites** are the pinned tiles' grid: 4 tiles to a row, the favicon alone in each, always filled, staying in place while they fit in half the sidebar and scrolling with the rest past that. 16 px below them come the **pinned tabs**, as tab rows of their own, and their **folders**: a row of the same height and shape, with the folder glyph where the favicon goes, the name in the title's place and a 12 px chevron at the end, pointing down while the folder is open and toward its contents' side, rotated, while it is closed. A folder's contents are indented 14 px for each level. A folder row fills with `hover` while hovered, and while a dragged tab would land in it. A 24 px row then holds the **divider**: the separator hairline, ending before **Clear**, a text button in `muted` (`text` while hovered) that shows while there are Today tabs. **Today** is the tab list below it, then new tab. Pinned tabs and Today tabs share the tab row's metrics; a pinned tab that has loaded shows its × (closing unloads it), and one that hasn't shows the unloaded ring like any tab waiting to load. A Favorite has no ×. A pinned tab that has gone to another site than the one it was pinned at shows the back glyph, 16 px on a 22 px `hover` square, in its favicon's place while the row is hovered; clicking it goes back. While a tab is dragged, a 2 px accent line marks where it lands: between rows, indented to the level it lands at, or between tiles. The other rows don't move aside for it in this layout, as folders make that motion hard to follow.
+
+### Dragging and closing tabs
+
+A tab dropped above the divider is pinned there, on the Favorites' grid it becomes a Favorite, and below the divider it is unpinned, which forgets its pinned URL. Over a folder's row, the top quarter drops before the folder, the middle at the end of its contents, and the bottom quarter at the start of its contents, or after it while it is closed. A Favorite or pinned tab stays in the sidebar, as every window shows it. A click on a folder's row opens or closes it. The tab's menu also makes it a Favorite (Add to Favorites), moves it to a folder (Move to Folder) and, once it has left its pinned URL, goes back (Back to Pinned URL) or pins it where it is (Make This Page the Pinned URL). A folder's menu renames it, makes a folder in it or deletes it with everything in it; the divider's menu makes a folder and clears Today.
+
+A pinned tab that has loaded shows its × too, and closing it, with the × or ⌘W, unloads it and keeps its row; clicking the row again loads the URL it was pinned at.
+
+### Motion
+
+Opening or closing a folder of its pinned tabs, pinning and unpinning, and Clear lay the
+rows out again at once: none of them slide.
+
+Docking and hiding the sidebar swap at once: the page resizes, and the card's margin
+comes or goes with the sidebar. The hidden sidebar slides out from beyond the window's left
+edge at its full width, so its contents are never laid out again on the way, over the
+hover-expand duration with `enter`; nothing under it moves or resizes. It goes away at once.
+With reduced motion, it appears at once too.
+
+The full motion catalog (tabs, sidebar, suggestions, swipe navigation, find, bookmarks,
+zoom chip, drag and drop) is on the canvas's motion spec board.
+
+---
+
+### Names
+
+| What | Say | Don't say |
+| --- | --- | --- |
+| The tiles at the top of Elytra | Favorites | Essentials, top sites |
+| The rows above the divider | Pinned tabs | Spaces, saved tabs |
+| The tabs below the divider | Today | Unpinned, Recent |
+| The URL a pinned tab was pinned at | Pinned URL | home URL, start page |
 
 ## Sidebar chrome
 

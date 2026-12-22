@@ -21,9 +21,6 @@ use std::sync::{Arc, Weak};
 type FeedConnection = Connection<picture_feed_server::Endpoint, picture_feed_client::Endpoint>;
 type FeedDispatcherSlot = DispatcherSlot<picture_feed_server::Endpoint, picture_feed_client::Endpoint>;
 
-// Format 0 of Libraries/LibMedia/PictureFeedClient.ipc, which the tight I420 buffers of a frame storage hold.
-const ADJACENT_I420_PLANES: u8 = 0;
-
 // The reader can be told nothing more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReaderIsGone;
@@ -92,13 +89,14 @@ impl<Loan> PictureFeedWriter<Loan> {
                 return Ok(false);
             }
         };
-        let size = buffer_set.size();
+        let (format, size) = (buffer_set.format(), buffer_set.size());
         self.connection
             .post(StreamStarted {
                 width: size.width(),
                 height: size.height(),
-                format: ADJACENT_I420_PLANES,
-                pitch: 0,
+                layout: format.layout,
+                color: format.color,
+                pitch: format.layout.pitch(size),
                 buffers,
             })
             .map_err(|_| ReaderIsGone)?;
@@ -153,6 +151,10 @@ impl<Loan> PictureFeedWriter<Loan> {
         }
     }
 
+    pub fn loan_count(&self) -> usize {
+        self.loans.len()
+    }
+
     pub fn flush(&self) {
         self.connection.flush();
     }
@@ -164,6 +166,7 @@ mod tests {
     use crate::gfx::Size;
     use crate::picture_feed::frame_storage::{FrameBuffer, FrameStorage};
     use crate::picture_feed::i420_planes::tight_i420_layout;
+    use crate::picture_feed::picture_format::{PictureColor, PictureFormat, PictureLayout};
     use crate::test_support::TimeLimit;
     use crate::test_support::picture_feed::PictureFeedReader;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -176,7 +179,7 @@ mod tests {
     }
 
     impl Feed {
-        fn new() -> Self {
+        fn new(format: PictureFormat) -> Self {
             let (transport, reader_handle) = Transport::create_paired().unwrap();
             let dispatch_requests = Arc::new(AtomicUsize::new(0));
             let requests = dispatch_requests.clone();
@@ -186,7 +189,7 @@ mod tests {
                 }),
                 dispatch_requests,
                 reader: PictureFeedReader::new(Transport::from_handle(reader_handle).unwrap()),
-                storage: FrameStorage::new(3),
+                storage: FrameStorage::new(format, 3),
             }
         }
 
@@ -217,13 +220,14 @@ mod tests {
 
     #[test]
     fn a_set_is_announced_with_its_first_frame_and_after_each_change() {
-        let mut feed = Feed::new();
+        let mut feed = Feed::new(PictureFormat::SRGB_I420);
         feed.lend_frame_of(Size::new(4, 2), 10, 1).unwrap();
         feed.lend_frame_of(Size::new(4, 2), 11, 2).unwrap();
         feed.read_arrived();
         assert_eq!(feed.reader.starts.len(), 1);
         let start = &feed.reader.starts[0];
-        assert_eq!((start.format, start.pitch), (ADJACENT_I420_PLANES, 0));
+        let srgb_i420 = (PictureLayout::I420, PictureColor::Srgb, 0);
+        assert_eq!((start.layout, start.color, start.pitch), srgb_i420);
         assert_eq!(feed.reader.buffers.len(), 3);
         assert_eq!(
             feed.reader.buffers[0].len(),
@@ -238,18 +242,45 @@ mod tests {
         feed.lend_frame_of(Size::new(2, 2), 12, 3).unwrap();
         feed.read_arrived();
         assert_eq!(feed.reader.starts.len(), 2);
+        let start = &feed.reader.starts[1];
+        assert_eq!((start.layout, start.color, start.pitch), srgb_i420);
         assert_eq!(feed.reader.buffers[0].len(), 6);
         assert_eq!(feed.reader.frames[2].frame_id, 3);
         assert_eq!(feed.reader.first_sample(&feed.reader.frames[2]), 12);
     }
 
     #[test]
+    fn a_set_of_bgra_frames_is_announced_with_its_pitch() {
+        let mut feed = Feed::new(PictureFormat::SRGB_BGRA);
+        feed.lend_frame_of(Size::new(4, 2), 10, 1).unwrap();
+        feed.lend_frame_of(Size::new(3, 1), 11, 2).unwrap();
+        feed.read_arrived();
+        let starts: Vec<(PictureLayout, PictureColor, u32)> = feed
+            .reader
+            .starts
+            .iter()
+            .map(|start| (start.layout, start.color, start.pitch))
+            .collect();
+        assert_eq!(
+            starts,
+            [16, 12].map(|pitch| (PictureLayout::Bgra, PictureColor::Srgb, pitch))
+        );
+        assert_eq!(feed.reader.buffers[0].len(), 12);
+        assert_eq!(feed.reader.first_sample(&feed.reader.frames[1]), 11);
+    }
+
+    #[test]
     fn a_set_announced_ahead_of_its_frames_is_announced_once() {
-        let mut feed = Feed::new();
+        let mut feed = Feed::new(PictureFormat::CAMERA_I420);
         let set = feed.storage.buffer_set_for(Size::new(4, 2)).unwrap();
         assert!(feed.writer.announce(&set).unwrap());
         feed.read_arrived();
         assert_eq!(feed.reader.starts.len(), 1);
+        let start = &feed.reader.starts[0];
+        assert_eq!(
+            (start.layout, start.color, start.pitch),
+            (PictureLayout::I420, PictureColor::Unspecified, 0)
+        );
         assert!(feed.reader.frames.is_empty());
 
         feed.lend_frame_of(Size::new(4, 2), 1, 1).unwrap();
@@ -261,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_release_gives_back_the_loan_of_that_frame_alone() {
-        let mut feed = Feed::new();
+        let mut feed = Feed::new(PictureFormat::CAMERA_I420);
         for sample in 1..=3 {
             feed.lend_frame_of(Size::new(4, 2), sample, i64::from(sample)).unwrap();
         }
@@ -287,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_reader_that_goes_gives_back_every_loan() {
-        let mut feed = Feed::new();
+        let mut feed = Feed::new(PictureFormat::CAMERA_I420);
         feed.lend_frame_of(Size::new(4, 2), 1, 1).unwrap();
         feed.lend_frame_of(Size::new(4, 2), 2, 2).unwrap();
         feed.read_arrived();

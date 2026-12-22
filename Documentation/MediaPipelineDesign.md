@@ -174,29 +174,39 @@ releases its subscription if its encoder is refused or cannot start. A lost conn
 each track's source so it can recreate the source and its encoders.
 The renderer still decodes incoming WebRTC audio and converts track audio for WebAudio nodes.
 
-### Camera and Canvas Pictures
+### Camera, Display and Canvas Pictures
 
-Each camera or canvas with subscribers has a `LivePictureSource` in the MediaServer. The renderer
-opens a camera stream and connects the CameraServer directly to the picture source. The CameraServer
-shares three I420 buffers with the MediaServer. The source copies each picture into a pool slot
-before releasing the buffer.
+Each camera, captured display or canvas with subscribers has a `LivePictureSource` in the
+MediaServer. The renderer connects the CameraServer, the ScreenCaptureServer or the Compositor
+directly to that picture source. All three use LibMedia's Rust picture feed writer to lend shared
+buffers, which hold I420 pictures of cameras and displays and BGRA pictures of canvases. The
+MediaServer copies each picture into a pool slot before releasing the buffer. The writer reclaims
+outstanding loans when the reader disconnects.
 
-The CameraServer's C++ asks Hub for permission and opens the platform's camera. A Rust session for
-each stream drops frames beyond the requested rate, then converts and scales the rest into free
-buffers on the camera's thread. It lends them through the picture feed writer in LibMedia's Rust
-crate, which tracks the reader's releases and takes every loan back when the reader goes.
+The CameraServer asks Hub for permission and opens the platform's camera. Each stream has three
+buffers. Its Rust session drops frames beyond the requested rate or when all three buffers are
+busy. It converts and scales the remaining frames on the camera's thread.
 
-For a 2D or WebGL canvas the renderer checks that the canvas is origin-clean, flushes the drawing
-commands and asks for a picture on the same connection. The Compositor reads the pixels into
-one of three shared buffers while handling that request. It lends at most two buffers at once and
-keeps the latest picture for a slow or late reader. Resizing replaces the buffers. The MediaServer
-converts the premultiplied sRGB pixels directly into I420 in a pool slot.
+The ScreenCaptureServer uses four buffers per stream and lends at most two at a time. It keeps
+the latest picture for a reader that attaches later and replaces the buffers when the frame
+size changes. The feed identifies these pictures as sRGB converted with the BT.601 matrix in
+limited range. Camera pictures have unspecified primaries and transfer characteristics.
+
+After each task that draws on a captured 2D or WebGL canvas, the renderer checks that the canvas is
+origin-clean, flushes the drawing commands and tells the Compositor of the new frame on the same
+connection. The Compositor keeps to the frame rate: it captures a frame that is due at once, and an
+early one a little later unless another takes its place. It never captures a canvas that was drawn
+to since it was told, as that drawing may be incomplete or have tainted the canvas.
+
+The Compositor reads the pixels into one of three shared buffers. It lends at most two buffers at
+once and keeps the latest picture for a slow or late reader. Resizing replaces the buffers. The
+MediaServer converts the premultiplied sRGB pixels directly into I420 in a pool slot.
 
 A placeholder canvas shows frames that its OffscreenCanvas commits, possibly from a worker in
-another process. The Compositor captures the last committed frame and checks that it is
-origin-clean itself, since a commit can taint it after the renderer checked. Each capture asks
-the Compositor to tell the renderer of the next commit, so that automatic captures follow the
-frames.
+another process. The renderer names the placeholder and the frame rate once, and the Compositor
+then captures each committed frame that is due at that rate, whatever the main thread of the page
+does meanwhile. It checks that the frame is origin-clean itself, and tells the renderer when that
+or the size changes.
 
 The bitmap of a bitmap renderer canvas stays in the renderer. The renderer registers it with the
 Compositor as it would for painting and asks for a picture of it, so its pictures take the same way
@@ -209,8 +219,8 @@ a context and for a WebRTC sender whose track is muted, disabled or ended.
 When the last subscriber leaves, the channel closes. The camera stays open for its live tracks,
 but the CameraServer skips conversion until another reader attaches. The renderer makes a new
 channel when a subscriber returns or the MediaServer is replaced. Without subscribers the renderer
-still asks the Compositor for the initial picture and each explicit `requestFrame()`. It defers
-automatic captures until a subscriber returns and checks origin-clean again before asking.
+still has the Compositor capture the initial picture and each explicit `requestFrame()`. Automatic
+captures wait in the Compositor until a subscriber returns.
 
 A new subscriber gets the latest picture if one is available. The source repeats that picture
 each second while idle, so playback can show a late last frame and a peer can tell the stream is

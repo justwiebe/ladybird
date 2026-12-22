@@ -9,7 +9,9 @@
 //! values as `i32`), runs no code, and returns what its `HelperResult` says, in 64 bits: the empty value where it
 //! declines, having done nothing observable.
 
+use ak::Utf16String;
 use libjs_jit::snapshot::Intrinsic;
+use libjs_jit::snapshot::{RegExpFlag, TemporalField};
 use libjs_runtime_macros::{jit_abi, jit_function_address};
 
 use crate::bytecode::property_access::{keyed_cache_applies, keyed_cache_property_value};
@@ -20,12 +22,15 @@ use crate::layout::cell::Gc;
 use crate::layout::object::{Object, TypedArrayBase};
 use crate::layout::value::Value;
 use crate::runtime::abstract_operations::{can_be_held_weakly, preserve_identity_of_value_held_weakly};
+use crate::runtime::array::Array;
 use crate::runtime::array_buffer::Order;
-use crate::runtime::array_buffer::{ArrayBuffer, ElementType};
+use crate::runtime::array_buffer::{ArrayBuffer, ElementType, Shared, construct_array_buffer_of_length};
+use crate::runtime::array_buffer_constructor::{ArrayBufferConstructor, is_view};
 use crate::runtime::array_buffer_prototype::array_buffer_byte_length_value;
 use crate::runtime::array_iterator::ArrayIterator;
 use crate::runtime::big_int::{BigInt, SignedBigInteger, number_to_bigint};
 use crate::runtime::big_int_algorithms;
+use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::Must;
 use crate::runtime::data_view::DataView;
 use crate::runtime::data_view_prototype::{
@@ -44,25 +49,47 @@ use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map::Map;
 use crate::runtime::map_constructor::MapConstructor;
 use crate::runtime::map_iterator::MapIterator;
-use crate::runtime::number_prototype::NumberPrototype;
+use crate::runtime::number_prototype::{self, NumberPrototype};
+use crate::runtime::object::CopyPropertiesWith;
+use crate::runtime::object::IntegrityLevel;
 use crate::runtime::object::PropertyKind;
+use crate::runtime::object_constructor::{OwnPropertyKeyTypes, try_own_property_keys_without_running_code};
+use crate::runtime::object_prototype::ObjectPrototype;
 use crate::runtime::proxy_constructor::proxy_create;
 use crate::runtime::realm::Realm;
 use crate::runtime::realm_watchpoints;
+use crate::runtime::regexp_object::{RegExpFlags, RegExpObject, regexp_alloc};
 use crate::runtime::regexp_prototype::{RegExpPrototype, regexp_builtin_exec_running_no_code};
+use crate::runtime::regexp_string_iterator::RegExpStringIterator;
+use crate::runtime::regexp_string_iterator_prototype::RegExpStringIteratorPrototype;
 use crate::runtime::set::Set;
 use crate::runtime::set_constructor::SetConstructor;
 use crate::runtime::set_iterator::SetIterator;
-use crate::runtime::special_property_cache;
+use crate::runtime::shared_array_buffer_constructor::SharedArrayBufferConstructor;
+use crate::runtime::shared_array_buffer_prototype::shared_array_buffer_byte_length_value;
 use crate::runtime::string_constructor::StringConstructor;
 use crate::runtime::string_iterator::StringIterator;
-use crate::runtime::string_prototype::{StringPrototype, trim_primitive_string};
+use crate::runtime::string_prototype::{
+    PadPlacement, StringPrototype, TargetCase, pad_string, transform_case_string, trim_primitive_string,
+};
+use crate::runtime::symbol_constructor::SymbolConstructor;
+use crate::runtime::symbol_prototype::SymbolPrototype;
+use crate::runtime::temporal::duration::Duration;
+use crate::runtime::temporal::instant::{Instant, epoch_milliseconds};
+use crate::runtime::temporal::iso_records::Time;
+use crate::runtime::temporal::plain_date_time::PlainDateTime;
+use crate::runtime::temporal::plain_time::PlainTime;
+use crate::runtime::temporal::zoned_date_time::ZonedDateTime;
 use crate::runtime::typed_array::typed_array_record_if_valid;
 use crate::runtime::typed_array::{
-    construct_typed_array_of_length, typed_array_constructor_kind, typed_array_length_fits,
+    ContentType, construct_typed_array_of_length, typed_array_constructor_kind, typed_array_length,
+    typed_array_length_fits,
 };
-use crate::runtime::typed_array_prototype::{typed_array_byte_length_value, typed_array_byte_offset_value};
-use crate::runtime::value_conversions::NumericOperationError;
+use crate::runtime::typed_array_prototype::{
+    clamped_relative_index, fill_typed_array, set_typed_array_without_running_code, subarray_without_running_code,
+    typed_array_byte_length_value, typed_array_byte_offset_value, typed_array_to_string_tag_value,
+};
+use crate::runtime::value_conversions::{NumericOperationError, to_integer_or_infinity};
 use crate::runtime::weak_map::WeakMap;
 use crate::runtime::weak_map_constructor::WeakMapConstructor;
 use crate::runtime::weak_set::WeakSet;
@@ -86,8 +113,64 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         Intrinsic::StringPrototypeTrim => jit_function_address!(string_trim),
         Intrinsic::StringPrototypeTrimStart => jit_function_address!(string_trim_start),
         Intrinsic::StringPrototypeTrimEnd => jit_function_address!(string_trim_end),
+        Intrinsic::StringPrototypePadStart => jit_function_address!(string_pad_start),
+        Intrinsic::StringPrototypeLocaleCompare => jit_function_address!(string_locale_compare),
+        Intrinsic::StringPrototypeReplace => jit_function_address!(string_replace),
+        Intrinsic::StringPrototypeReplaceAll => jit_function_address!(string_replace_all),
+        Intrinsic::StringPrototypeSplit => jit_function_address!(string_split),
+        Intrinsic::StringPrototypeMatch => jit_function_address!(string_match),
+        Intrinsic::StringPrototypeSearch => jit_function_address!(string_search),
+        Intrinsic::StringPrototypeMatchAll => jit_function_address!(string_match_all),
+        Intrinsic::StringPrototypeToLocaleLowerCase => jit_function_address!(string_to_locale_lowercase),
+        Intrinsic::StringPrototypeToLocaleUpperCase => jit_function_address!(string_to_locale_uppercase),
+        Intrinsic::StringPrototypePadEnd => jit_function_address!(string_pad_end),
         Intrinsic::RegExpPrototypeTest => jit_function_address!(regexp_test),
         Intrinsic::RegExpPrototypeExec => jit_function_address!(regexp_exec),
+        Intrinsic::RegExpPrototypeSymbolMatch => jit_function_address!(regexp_symbol_match),
+        Intrinsic::RegExpPrototypeSymbolSearch => jit_function_address!(regexp_symbol_search),
+        Intrinsic::RegExpPrototypeSymbolReplace => jit_function_address!(regexp_symbol_replace),
+        Intrinsic::RegExpPrototypeSymbolSplit => jit_function_address!(regexp_symbol_split),
+        Intrinsic::RegExpPrototypeSymbolMatchAll => jit_function_address!(regexp_symbol_match_all),
+        Intrinsic::SymbolConstructor => jit_function_address!(symbol),
+        Intrinsic::SymbolPrototypeToString => jit_function_address!(symbol_to_string),
+        Intrinsic::RegExpPrototypeFlag(flag) => match flag {
+            RegExpFlag::HasIndices => jit_function_address!(regexp_has_indices),
+            RegExpFlag::Global => jit_function_address!(regexp_global),
+            RegExpFlag::IgnoreCase => jit_function_address!(regexp_ignore_case),
+            RegExpFlag::Multiline => jit_function_address!(regexp_multiline),
+            RegExpFlag::DotAll => jit_function_address!(regexp_dot_all),
+            RegExpFlag::Unicode => jit_function_address!(regexp_unicode),
+            RegExpFlag::UnicodeSets => jit_function_address!(regexp_unicode_sets),
+            RegExpFlag::Sticky => jit_function_address!(regexp_sticky),
+        },
+        Intrinsic::TemporalGetter(field) => match field {
+            TemporalField::DurationYears => jit_function_address!(temporal_duration_years),
+            TemporalField::DurationMonths => jit_function_address!(temporal_duration_months),
+            TemporalField::DurationWeeks => jit_function_address!(temporal_duration_weeks),
+            TemporalField::DurationDays => jit_function_address!(temporal_duration_days),
+            TemporalField::DurationHours => jit_function_address!(temporal_duration_hours),
+            TemporalField::DurationMinutes => jit_function_address!(temporal_duration_minutes),
+            TemporalField::DurationSeconds => jit_function_address!(temporal_duration_seconds),
+            TemporalField::DurationMilliseconds => jit_function_address!(temporal_duration_milliseconds),
+            TemporalField::DurationMicroseconds => jit_function_address!(temporal_duration_microseconds),
+            TemporalField::DurationNanoseconds => jit_function_address!(temporal_duration_nanoseconds),
+            TemporalField::InstantEpochMilliseconds => jit_function_address!(temporal_instant_epoch_milliseconds),
+            TemporalField::ZonedDateTimeEpochMilliseconds => {
+                jit_function_address!(temporal_zoned_date_time_epoch_milliseconds)
+            }
+            TemporalField::PlainTimeHour => jit_function_address!(temporal_plain_time_hour),
+            TemporalField::PlainTimeMinute => jit_function_address!(temporal_plain_time_minute),
+            TemporalField::PlainTimeSecond => jit_function_address!(temporal_plain_time_second),
+            TemporalField::PlainTimeMillisecond => jit_function_address!(temporal_plain_time_millisecond),
+            TemporalField::PlainTimeMicrosecond => jit_function_address!(temporal_plain_time_microsecond),
+            TemporalField::PlainTimeNanosecond => jit_function_address!(temporal_plain_time_nanosecond),
+            TemporalField::PlainDateTimeHour => jit_function_address!(temporal_plain_date_time_hour),
+            TemporalField::PlainDateTimeMinute => jit_function_address!(temporal_plain_date_time_minute),
+            TemporalField::PlainDateTimeSecond => jit_function_address!(temporal_plain_date_time_second),
+            TemporalField::PlainDateTimeMillisecond => jit_function_address!(temporal_plain_date_time_millisecond),
+            TemporalField::PlainDateTimeMicrosecond => jit_function_address!(temporal_plain_date_time_microsecond),
+            TemporalField::PlainDateTimeNanosecond => jit_function_address!(temporal_plain_date_time_nanosecond),
+        },
         Intrinsic::ArrayPrototypeConcat => jit_function_address!(array_concat),
         Intrinsic::ArrayPrototypeIncludes => jit_function_address!(array_includes),
         Intrinsic::ArrayPrototypeIndexOf => jit_function_address!(array_index_of),
@@ -97,9 +180,13 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         Intrinsic::BigIntAsIntN => jit_function_address!(bigint_as_int_n),
         Intrinsic::BigIntAsUintN => jit_function_address!(bigint_as_uint_n),
         Intrinsic::ArrayPrototypeShift => jit_function_address!(array_shift),
+        Intrinsic::ArrayPrototypeReverse => jit_function_address!(array_reverse),
         Intrinsic::MapPrototypeGet => jit_function_address!(map_get),
         Intrinsic::NumberConstructor => jit_function_address!(number_constructor),
         Intrinsic::NumberPrototypeToString => jit_function_address!(number_to_string),
+        Intrinsic::NumberPrototypeToFixed => jit_function_address!(number_to_fixed),
+        Intrinsic::NumberPrototypeToPrecision => jit_function_address!(number_to_precision),
+        Intrinsic::NumberPrototypeToExponential => jit_function_address!(number_to_exponential),
         Intrinsic::ObjectIs => jit_function_address!(object_is),
         Intrinsic::ParseIntOfString => jit_function_address!(parse_int_of_string),
         Intrinsic::NewStringObject => jit_function_address!(new_string_object),
@@ -111,19 +198,34 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         Intrinsic::NewDateObject => jit_function_address!(new_date_object),
         Intrinsic::DatePrototypeSetTime => jit_function_address!(date_set_time),
         Intrinsic::DateParse => jit_function_address!(date_parse),
+        Intrinsic::NewRegExpObject => jit_function_address!(new_regexp_object),
+        Intrinsic::RegExpConstructor => jit_function_address!(regexp_call),
         Intrinsic::GetStringIterator => jit_function_address!(get_string_iterator),
         Intrinsic::GetMapIterator => jit_function_address!(get_map_iterator),
         Intrinsic::GetSetIterator => jit_function_address!(get_set_iterator),
         Intrinsic::GetArrayIterator => jit_function_address!(get_array_iterator),
         Intrinsic::ObjectKeys => jit_function_address!(object_keys),
+        Intrinsic::ArrayPrototypeSlice => jit_function_address!(array_slice),
+        Intrinsic::ObjectValues => jit_function_address!(object_values),
+        Intrinsic::ObjectEntries => jit_function_address!(object_entries),
         Intrinsic::GetPrototypeOf => jit_function_address!(get_prototype_of),
         Intrinsic::ObjectPrototypeProtoGetter => jit_function_address!(proto_getter),
         Intrinsic::ObjectPrototypeToString => jit_function_address!(object_prototype_to_string),
         Intrinsic::FunctionPrototypeToString => jit_function_address!(function_prototype_to_string),
         Intrinsic::ReflectGet => jit_function_address!(reflect_get),
         Intrinsic::ErrorIsError => jit_function_address!(error_is_error),
+        Intrinsic::ObjectIsFrozen => jit_function_address!(object_is_frozen),
+        Intrinsic::ObjectIsSealed => jit_function_address!(object_is_sealed),
         Intrinsic::ObjectKeysLength => jit_function_address!(object_keys_length),
         Intrinsic::ObjectCreate => jit_function_address!(object_create),
+        Intrinsic::ObjectAssign => jit_function_address!(object_assign),
+        Intrinsic::ArraySpeciesCreate => jit_function_address!(array_species_create),
+        Intrinsic::ObjectDefineProperty => jit_function_address!(object_define_property),
+        Intrinsic::ReflectDefineProperty => jit_function_address!(reflect_define_property),
+        Intrinsic::ObjectGetOwnPropertyNames => jit_function_address!(object_get_own_property_names),
+        Intrinsic::ObjectGetOwnPropertySymbols => jit_function_address!(object_get_own_property_symbols),
+        Intrinsic::ReflectOwnKeys => jit_function_address!(reflect_own_keys),
+        Intrinsic::ObjectGetOwnPropertyDescriptor => jit_function_address!(object_get_own_property_descriptor),
         Intrinsic::FunctionPrototypeBind => jit_function_address!(function_bind),
         Intrinsic::MapPrototypeHas => jit_function_address!(map_has),
         Intrinsic::MapPrototypeSet => jit_function_address!(map_set),
@@ -145,6 +247,15 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         Intrinsic::DataViewPrototypeByteOffset => jit_function_address!(data_view_byte_offset),
         Intrinsic::ArrayBufferPrototypeByteLength => jit_function_address!(array_buffer_byte_length),
         Intrinsic::NewTypedArray => jit_function_address!(new_typed_array),
+        Intrinsic::SharedArrayBufferPrototypeByteLength => jit_function_address!(shared_array_buffer_byte_length),
+        Intrinsic::TypedArrayPrototypeBuffer => jit_function_address!(typed_array_buffer),
+        Intrinsic::TypedArrayPrototypeToStringTag => jit_function_address!(typed_array_to_string_tag),
+        Intrinsic::TypedArrayPrototypeSet => jit_function_address!(typed_array_set),
+        Intrinsic::TypedArrayPrototypeFill => jit_function_address!(typed_array_fill),
+        Intrinsic::TypedArrayPrototypeSubarray => jit_function_address!(typed_array_subarray),
+        Intrinsic::ArrayBufferIsView => jit_function_address!(array_buffer_is_view),
+        Intrinsic::NewArrayBuffer => jit_function_address!(new_array_buffer),
+        Intrinsic::NewSharedArrayBuffer => jit_function_address!(new_shared_array_buffer),
         Intrinsic::DataViewPrototypeGetFloat16 => jit_function_address!(data_view_get_float16),
         Intrinsic::DataViewPrototypeGetBigInt64 => jit_function_address!(data_view_get_big_int64),
         Intrinsic::DataViewPrototypeGetBigUint64 => jit_function_address!(data_view_get_big_uint64),
@@ -154,6 +265,7 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         Intrinsic::MapIteratorPrototypeNext => jit_function_address!(map_iterator_next),
         Intrinsic::SetIteratorPrototypeNext => jit_function_address!(set_iterator_next),
         Intrinsic::StringIteratorPrototypeNext => jit_function_address!(string_iterator_next),
+        Intrinsic::RegExpStringIteratorPrototypeNext => jit_function_address!(regexp_string_iterator_next),
         Intrinsic::MapIteratorStep => jit_function_address!(map_iterator_step),
         Intrinsic::SetIteratorStep => jit_function_address!(set_iterator_step),
         Intrinsic::StringIteratorStep => jit_function_address!(string_iterator_step),
@@ -176,7 +288,6 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         | Intrinsic::ArrayOf
         | Intrinsic::ArrayPrototypePush
         | Intrinsic::ArrayPrototypePop
-        | Intrinsic::ArrayPrototypeSlice
         | Intrinsic::ArrayPrototypeSplice
         | Intrinsic::ObjectPrototypeHasOwnProperty
         | Intrinsic::ObjectPrototypeIsPrototypeOf
@@ -191,6 +302,10 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         | Intrinsic::WeakSetConstructor
         | Intrinsic::TypedArrayConstructor
         | Intrinsic::ProxyConstructor
+        | Intrinsic::ArrayBufferConstructor
+        | Intrinsic::SharedArrayBufferConstructor
+        | Intrinsic::StringPrototypeValueOf
+        | Intrinsic::StringPrototypeConcat
         | Intrinsic::ArrayConstructor
         | Intrinsic::ObjectConstructor
         | Intrinsic::BooleanConstructor
@@ -206,6 +321,12 @@ pub fn address(intrinsic: Intrinsic) -> u64 {
         | Intrinsic::GlobalParseInt
         | Intrinsic::MathImul
         | Intrinsic::ReturnsThisValue
+        | Intrinsic::ConsoleAssert
+        | Intrinsic::ObjectIsExtensible
+        | Intrinsic::ReflectIsExtensible
+        | Intrinsic::ObjectPrototypeValueOf
+        | Intrinsic::NumberPrototypeValueOf
+        | Intrinsic::BooleanPrototypeValueOf
         | Intrinsic::DateNow
         | Intrinsic::DatePrototypeGetTime
         | Intrinsic::DatePrototypeGetter(_)
@@ -238,6 +359,65 @@ extern "C" fn object_keys(vm: &Vm, _receiver: u64, argument: u64) -> u64 {
         .0
 }
 
+/// `Object.values(argument)` or `Object.entries(argument)` (by `kind`) of an object whose shape and storage hold its
+/// own properties as data properties, or the empty value.
+fn object_values_or_entries(vm: &Vm, argument: u64, kind: PropertyKind) -> u64 {
+    let argument = Value::from_bits(argument);
+    if !argument.is_object() {
+        return Value::EMPTY.0;
+    }
+    crate::runtime::object_constructor::try_values_from_shape(vm, argument.as_object(), kind)
+        .unwrap_or(Value::EMPTY)
+        .0
+}
+
+/// `Object.values(argument)`, or the empty value (see `object_values_or_entries()`).
+#[jit_abi]
+extern "C" fn object_values(vm: &Vm, _receiver: u64, argument: u64) -> u64 {
+    object_values_or_entries(vm, argument, PropertyKind::Value)
+}
+
+/// `Object.entries(argument)`, or the empty value (see `object_values_or_entries()`).
+#[jit_abi]
+extern "C" fn object_entries(vm: &Vm, _receiver: u64, argument: u64) -> u64 {
+    object_values_or_entries(vm, argument, PropertyKind::KeyAndValue)
+}
+
+/// A new array of the own property keys of the types `types` of an object with the ordinary [[OwnPropertyKeys]], or the
+/// empty value (see `try_own_property_keys_without_running_code()`). The builder checks that the builtin belongs to the
+/// calling realm, which supplies the array prototype.
+#[inline(always)]
+fn own_property_keys(vm: &Vm, argument: u64, types: OwnPropertyKeyTypes) -> u64 {
+    let argument = Value::from_bits(argument);
+    // NB: The builtins convert primitives to objects or throw for them.
+    if !argument.is_object() {
+        return declined(vm);
+    }
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    running_no_code(
+        vm,
+        try_own_property_keys_without_running_code(vm, realm, argument.as_object(), types),
+    )
+}
+
+/// `Object.getOwnPropertyNames(argument)`, or the empty value (see `own_property_keys()`).
+#[jit_abi]
+extern "C" fn object_get_own_property_names(vm: &Vm, _receiver: u64, argument: u64) -> u64 {
+    own_property_keys(vm, argument, OwnPropertyKeyTypes::String)
+}
+
+/// `Object.getOwnPropertySymbols(argument)`, or the empty value (see `own_property_keys()`).
+#[jit_abi]
+extern "C" fn object_get_own_property_symbols(vm: &Vm, _receiver: u64, argument: u64) -> u64 {
+    own_property_keys(vm, argument, OwnPropertyKeyTypes::Symbol)
+}
+
+/// `Reflect.ownKeys(argument)`, or the empty value (see `own_property_keys()`).
+#[jit_abi]
+extern "C" fn reflect_own_keys(vm: &Vm, _receiver: u64, argument: u64) -> u64 {
+    own_property_keys(vm, argument, OwnPropertyKeyTypes::StringAndSymbol)
+}
+
 /// Object.getPrototypeOf(value) and Reflect.getPrototypeOf(value), for an object with the ordinary [[GetPrototypeOf]],
 /// or the empty value.
 #[jit_abi]
@@ -264,11 +444,100 @@ extern "C" fn object_create(vm: &Vm, _receiver: u64, prototype: u64, properties:
     Value::from_object(Object::create(vm, realm, prototype)).0
 }
 
-/// `target.bind(thisArgument, ...arguments)` with at most three arguments, or the empty value where binding may run
-/// other code. The bound function is that of the builtin, of the calling realm, whose builtin the builder checked it
-/// is.
+/// `Object.assign(target, source)` and `Object.assign(target)` of an object, where the source is absent (the empty
+/// value), undefined or null, or an object whose properties the target takes in one go (see
+/// `Object::copy_properties_in_one_go()`), or the empty value. Copying makes no object of a realm.
 #[jit_abi]
-extern "C" fn function_bind(vm: &Vm, target: u64, this_argument: u64, first: u64, second: u64, third: u64) -> u64 {
+extern "C" fn object_assign(vm: &Vm, _receiver: u64, target: u64, source: u64) -> u64 {
+    let (target, source) = (Value::from_bits(target), Value::from_bits(source));
+    // NB: The builtin converts primitive targets and sources to objects, and throws for an undefined or null target.
+    if !target.is_object() {
+        return Value::EMPTY.0;
+    }
+    if !(source.is_empty()
+        || source.is_nullish()
+        || (source.is_object()
+            && target
+                .as_object()
+                .copy_properties_in_one_go(vm, &source.as_object(), CopyPropertiesWith::Set)))
+    {
+        return Value::EMPTY.0;
+    }
+    target.0
+}
+
+/// `Object.getOwnPropertyDescriptor(object, key)` of an object, where that runs no code and makes no shape (see
+/// `try_own_property_descriptor_without_running_code()`), or the empty value.
+#[jit_abi]
+extern "C" fn object_get_own_property_descriptor(vm: &Vm, _receiver: u64, object: u64, key: u64) -> u64 {
+    let object = Value::from_bits(object);
+    // NB: The builtin converts primitives to objects, and throws for undefined and null.
+    if !object.is_object() {
+        return Value::EMPTY.0;
+    }
+    crate::runtime::object_constructor::try_own_property_descriptor_without_running_code(
+        vm,
+        object.as_object(),
+        Value::from_bits(key),
+    )
+    .unwrap_or(Value::EMPTY)
+    .0
+}
+
+/// `Object.defineProperty(target, key, attributes)` where it defines the property without running code (see
+/// `try_define_property_without_running_code()`), or the empty value, also where the builtin throws.
+#[jit_abi]
+extern "C" fn object_define_property(vm: &Vm, _receiver: u64, target: u64, key: u64, attributes: u64) -> u64 {
+    let target = Value::from_bits(target);
+    if !target.is_object() {
+        return Value::EMPTY.0;
+    }
+    let (key, attributes) = (Value::from_bits(key), Value::from_bits(attributes));
+    match crate::runtime::object_constructor::try_define_property_without_running_code(
+        vm,
+        target.as_object(),
+        key,
+        attributes,
+    ) {
+        Some(true) => target.0,
+        _ => Value::EMPTY.0,
+    }
+}
+
+/// `Reflect.defineProperty(target, key, attributes)` where it runs no code (see
+/// `try_define_property_without_running_code()`), or the empty value.
+#[jit_abi]
+extern "C" fn reflect_define_property(vm: &Vm, _receiver: u64, target: u64, key: u64, attributes: u64) -> u64 {
+    let target = Value::from_bits(target);
+    if !target.is_object() {
+        return Value::EMPTY.0;
+    }
+    let (key, attributes) = (Value::from_bits(key), Value::from_bits(attributes));
+    crate::runtime::object_constructor::try_define_property_without_running_code(
+        vm,
+        target.as_object(),
+        key,
+        attributes,
+    )
+    .map_or(Value::EMPTY, Value::from_bool)
+    .0
+}
+
+/// `target.bind(thisArgument, ...arguments)`, or the empty value where binding may run other code. The bound function
+/// is that of the builtin, of the calling realm, whose builtin the builder checked it is.
+///
+/// # Safety
+///
+/// `arguments` points to `argument_count` live, aligned values on the caller's native stack, where the garbage
+/// collector sees them, for the duration of the call.
+#[jit_abi]
+unsafe extern "C" fn function_bind(
+    vm: &Vm,
+    target: u64,
+    this_argument: u64,
+    arguments: *const Value,
+    argument_count: u32,
+) -> u64 {
     let target = Value::from_bits(target);
     // NB: The builtin throws for targets that are not callable.
     if !target.is_function() {
@@ -280,10 +549,9 @@ extern "C" fn function_bind(vm: &Vm, target: u64, this_argument: u64, first: u64
     } else {
         this_argument
     };
-    let arguments = [first, second, third].map(Value::from_bits);
-    let count = arguments.iter().take_while(|argument| !argument.is_empty()).count();
-    let (target, arguments) = (target.as_function(), &arguments[..count]);
-    let function = FunctionPrototype::bind_function(vm, target, this_argument, arguments, false).must();
+    // SAFETY: The caller passes `argument_count` values at `arguments`.
+    let arguments = unsafe { ak::slice_from_raw_parts(arguments, argument_count as usize) };
+    let function = FunctionPrototype::bind_function::<false>(vm, target.as_function(), this_argument, arguments).must();
     function.map_or(Value::EMPTY, Value::from_object).0
 }
 
@@ -293,15 +561,28 @@ extern "C" fn proto_getter(vm: &Vm, receiver: u64) -> u64 {
     get_prototype_of(vm, Value::UNDEFINED.0, receiver)
 }
 
-/// Object.prototype.toString of an object, if the special property cache of its shape knows what it gives (the
-/// builtin's own shortcut), or the empty value.
+/// Object.prototype.toString of a value where it is known without running code or making a cell (the builtin's own
+/// shortcut), or the empty value.
 #[jit_abi]
-extern "C" fn object_prototype_to_string(_vm: &Vm, receiver: u64) -> u64 {
+extern "C" fn object_prototype_to_string(vm: &Vm, receiver: u64) -> u64 {
     let receiver = Value::from_bits(receiver);
+    // NB: The tests of the receiver come first, so that the call does nothing else before the code for objects, and
+    //     declines for symbols and big ints, the primitives the builtin's own steps take, right away.
     if !receiver.is_object() {
-        return Value::EMPTY.0;
+        if ObjectPrototype::is_symbol_or_big_int(receiver) {
+            return Value::EMPTY.0;
+        }
+        return primitive_object_prototype_to_string(vm, receiver);
     }
-    special_property_cache::object_to_string(&receiver.as_object())
+    ObjectPrototype::object_to_string_without_running_code(receiver.as_object())
+        .map_or(Value::EMPTY, Value::from_string)
+        .0
+}
+
+/// `object_prototype_to_string()` of a primitive.
+#[inline(never)]
+fn primitive_object_prototype_to_string(vm: &Vm, receiver: Value) -> u64 {
+    ObjectPrototype::primitive_to_string_without_running_code(vm, receiver)
         .map_or(Value::EMPTY, Value::from_string)
         .0
 }
@@ -343,6 +624,18 @@ fn reflect_get_of_object(vm: &Vm, target: Gc<Object>, key: Value) -> u64 {
     }
     // NB: ToPropertyKey of a string makes no cell and runs no code.
     let key = key.to_property_key(vm).must();
+    // NB: A string that is an array index names an element, like the int32 of the index.
+    if key.is_number() {
+        return try_get_indexed_element_without_lookup(target, key.as_number())
+            .unwrap_or(Value::EMPTY)
+            .0;
+    }
+    // NB: The "length" of an array is its own data property, which no shape holds.
+    if key == NAMES.length
+        && let Some(array) = target.downcast::<Array>()
+    {
+        return Value::from_f64(f64::from(array.indexed_array_like_size())).0;
+    }
     if !keyed_cache_applies(&target, &key) {
         return Value::EMPTY.0;
     }
@@ -371,6 +664,32 @@ extern "C" fn object_keys_length(_vm: &Vm, _receiver: u64, argument: u64) -> u64
         }
     }
     u64::from(u32::MAX)
+}
+
+/// `Object.isFrozen(value)`, or the empty value where testing the object may run code.
+#[jit_abi]
+extern "C" fn object_is_frozen(_vm: &Vm, _receiver: u64, value: u64) -> u64 {
+    test_integrity_level(value, IntegrityLevel::Frozen)
+}
+
+/// `Object.isSealed(value)`, or the empty value where testing the object may run code.
+#[jit_abi]
+extern "C" fn object_is_sealed(_vm: &Vm, _receiver: u64, value: u64) -> u64 {
+    test_integrity_level(value, IntegrityLevel::Sealed)
+}
+
+/// What `Object.isFrozen` or `Object.isSealed` of `value` returns, for primitives and for objects whose test runs no
+/// code, or the empty value.
+fn test_integrity_level(value: u64, level: IntegrityLevel) -> u64 {
+    let value = Value::from_bits(value);
+    if !value.is_object() {
+        return Value::TRUE.0;
+    }
+    value
+        .as_object()
+        .test_integrity_level_without_running_code(level)
+        .map_or(Value::EMPTY, Value::from_bool)
+        .0
 }
 
 /// Object.is compares even NaN to itself. Identical bits always suffice, including for signed zero.
@@ -530,6 +849,48 @@ extern "C" fn date_parse(_vm: &Vm, _receiver: u64, string_value: u64) -> u64 {
         .0
 }
 
+/// The RegExp object the RegExp constructor `constructor` makes as its own NewTarget, for a string pattern and flags
+/// that are a string or absent (the empty value) or undefined. The empty value for other flags, for patterns and flags
+/// it throws for, and for a constructor of another realm than the current one: the steps run in the realm of the
+/// constructor, where RegExpAlloc compares NewTarget with %RegExp% for the legacy features.
+fn regexp_of_strings(vm: &Vm, constructor: Gc<FunctionObject>, pattern: u64, flags: u64) -> u64 {
+    let realm = constructor.realm().expect("the RegExp constructor has a realm");
+    if vm.current_realm() != Some(realm) {
+        return declined(vm);
+    }
+    let flags = match Value::from_bits(flags) {
+        absent if absent == Value::EMPTY => Value::UNDEFINED,
+        flags if flags.is_undefined() || flags.is_string() => flags,
+        _ => return declined(vm),
+    };
+    let pattern = string(pattern).as_string().utf16_string();
+    let flags = if flags.is_undefined() {
+        Utf16String::default()
+    } else {
+        flags.as_string().utf16_string()
+    };
+    // NB: The "prototype" property of the RegExp constructor is a data property that cannot change.
+    let regexp_object = regexp_alloc(vm, realm, constructor).must();
+    regexp_object
+        .initialize_new_object(vm, pattern, flags)
+        .map_or_else(|| declined(vm), |regexp_object| Value::from_object(regexp_object).0)
+}
+
+/// `new RegExp(pattern, flags)` of the RegExp constructor `constructor`, which is its own NewTarget (see
+/// `regexp_of_strings()`).
+#[jit_abi]
+extern "C" fn new_regexp_object(vm: &Vm, constructor: u64, pattern: u64, flags: u64) -> u64 {
+    regexp_of_strings(vm, Value::from_bits(constructor).as_function(), pattern, flags)
+}
+
+/// `RegExp(pattern, flags)` of the RegExp constructor of the realm of the code, called with a string pattern, which is
+/// no RegExp object, so NewTarget becomes the constructor itself (see `regexp_of_strings()`).
+#[jit_abi]
+extern "C" fn regexp_call(vm: &Vm, _this_value: u64, pattern: u64, flags: u64) -> u64 {
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    regexp_of_strings(vm, realm.intrinsics().regexp_constructor(vm).upcast(), pattern, flags)
+}
+
 /// The String iterator that GetIterator gets for `string`: what %String.prototype%[@@iterator] of the realm returns for
 /// it. Or the empty value, where strings are not iterated with the builtin iterators of the realm, or not without
 /// running code.
@@ -668,6 +1029,198 @@ extern "C" fn string_trim_end(vm: &Vm, string_value: u64) -> u64 {
     trim_primitive_string(vm, string(string_value).as_string(), TrimMode::Right).0
 }
 
+/// The empty value, for a helper that takes the steps of a builtin where they run no code and that declines, which JIT
+/// code then calls the builtin for. Counted for tests (see `jit.helperDeclineCount()`).
+fn declined(vm: &Vm) -> u64 {
+    vm.jit.count_helper_decline();
+    Value::EMPTY.0
+}
+
+/// The result of a function of the runtime that takes the steps of a builtin where they run no code and throw nothing,
+/// or the empty value where it does not take them (see `declined()`).
+fn running_no_code(vm: &Vm, result: Option<Value>) -> u64 {
+    match result {
+        Some(value) => value.0,
+        None => declined(vm),
+    }
+}
+
+/// `string.replace(search_value, replace_value)` where it runs no code (see
+/// `StringPrototype::replace_running_no_code()`). The empty value otherwise.
+#[jit_abi]
+extern "C" fn string_replace(vm: &Vm, string_value: u64, search_value: u64, replace_value: u64) -> u64 {
+    running_no_code(
+        vm,
+        StringPrototype::replace_running_no_code(
+            vm,
+            string(string_value).as_string(),
+            Value::from_bits(search_value),
+            Value::from_bits(replace_value),
+        ),
+    )
+}
+
+/// `string.replaceAll(search_value, replace_value)` where it runs no code (see
+/// `StringPrototype::replace_all_running_no_code()`). The empty value otherwise.
+#[jit_abi]
+extern "C" fn string_replace_all(vm: &Vm, string_value: u64, search_value: u64, replace_value: u64) -> u64 {
+    running_no_code(
+        vm,
+        StringPrototype::replace_all_running_no_code(
+            vm,
+            string(string_value).as_string(),
+            Value::from_bits(search_value),
+            Value::from_bits(replace_value),
+        ),
+    )
+}
+
+/// `string.match(regexp)` where it runs no code (see `StringPrototype::match_running_no_code()`). The empty value
+/// otherwise.
+#[jit_abi]
+extern "C" fn string_match(vm: &Vm, string_value: u64, regexp: u64) -> u64 {
+    running_no_code(
+        vm,
+        StringPrototype::match_running_no_code(vm, string(string_value).as_string(), Value::from_bits(regexp)),
+    )
+}
+
+/// `string.search(regexp)` where it runs no code (see `StringPrototype::search_running_no_code()`). The empty value
+/// otherwise.
+#[jit_abi]
+extern "C" fn string_search(vm: &Vm, string_value: u64, regexp: u64) -> u64 {
+    running_no_code(
+        vm,
+        StringPrototype::search_running_no_code(vm, string(string_value).as_string(), Value::from_bits(regexp)),
+    )
+}
+
+/// `string.matchAll(regexp)` where it runs no code (see `StringPrototype::match_all_running_no_code()`). The empty
+/// value otherwise.
+#[jit_abi]
+extern "C" fn string_match_all(vm: &Vm, string_value: u64, regexp: u64) -> u64 {
+    running_no_code(
+        vm,
+        StringPrototype::match_all_running_no_code(vm, string(string_value).as_string(), Value::from_bits(regexp)),
+    )
+}
+
+/// `string.split(separator, limit)` for a limit that is absent (the empty value) or anything else, where it runs no
+/// code (see `StringPrototype::split_running_no_code()`). The empty value otherwise.
+#[jit_abi]
+extern "C" fn string_split(vm: &Vm, string_value: u64, separator: u64, limit: u64) -> u64 {
+    let limit = match Value::from_bits(limit) {
+        absent if absent == Value::EMPTY => Value::UNDEFINED,
+        limit => limit,
+    };
+    running_no_code(
+        vm,
+        StringPrototype::split_running_no_code(
+            vm,
+            string(string_value).as_string(),
+            Value::from_bits(separator),
+            limit,
+        ),
+    )
+}
+
+/// `string.localeCompare(that_value)`, or the empty value where the comparison needs the default collator of the realm
+/// and the realm has not made it yet.
+#[jit_abi]
+extern "C" fn string_locale_compare(vm: &Vm, string_value: u64, that_value: u64) -> u64 {
+    StringPrototype::locale_compare_strings(
+        vm,
+        string(string_value).as_string(),
+        string(that_value).as_string(),
+        false,
+    )
+    .must()
+    .unwrap_or(Value::EMPTY)
+    .0
+}
+
+/// `string.toLocaleLowerCase()`, which maps the case for the default locale.
+#[jit_abi]
+extern "C" fn string_to_locale_lowercase(vm: &Vm, string_value: u64) -> u64 {
+    transform_case_string(
+        vm,
+        string(string_value).as_string(),
+        Value::UNDEFINED,
+        TargetCase::Lower,
+    )
+    .must()
+    .0
+}
+
+/// `string.toLocaleUpperCase()`, which maps the case for the default locale.
+#[jit_abi]
+extern "C" fn string_to_locale_uppercase(vm: &Vm, string_value: u64) -> u64 {
+    transform_case_string(
+        vm,
+        string(string_value).as_string(),
+        Value::UNDEFINED,
+        TargetCase::Upper,
+    )
+    .must()
+    .0
+}
+
+/// StringPad(string, max_length, fill_string, placement), for a fill string that is absent (the empty value) or no
+/// object, or the empty value for objects, whose conversion may run code, and where the builtin throws: for symbols,
+/// and where the result is too long for a string.
+fn pad(vm: &Vm, string_value: u64, max_length: i32, fill_string: u64, placement: PadPlacement) -> u64 {
+    let fill_string = match Value::from_bits(fill_string) {
+        absent if absent == Value::EMPTY => Value::UNDEFINED,
+        object if object.is_object() => return Value::EMPTY.0,
+        fill_string => fill_string,
+    };
+    pad_string(
+        vm,
+        string(string_value).as_string(),
+        Value::from_i32(max_length),
+        fill_string,
+        placement,
+    )
+    .unwrap_or(Value::EMPTY)
+    .0
+}
+
+/// `string.padStart(max_length, fill_string)`, or the empty value (see `pad()`).
+#[jit_abi]
+extern "C" fn string_pad_start(vm: &Vm, string_value: u64, max_length: i32, fill_string: u64) -> u64 {
+    pad(vm, string_value, max_length, fill_string, PadPlacement::Start)
+}
+
+/// `string.padEnd(max_length, fill_string)`, or the empty value (see `pad()`).
+#[jit_abi]
+extern "C" fn string_pad_end(vm: &Vm, string_value: u64, max_length: i32, fill_string: u64) -> u64 {
+    pad(vm, string_value, max_length, fill_string, PadPlacement::End)
+}
+
+/// `Symbol(description)`, for a description that is a string or absent (the empty value) or undefined, or the empty
+/// value for other descriptions, whose conversion may run code.
+#[jit_abi]
+extern "C" fn symbol(vm: &Vm, _receiver: u64, description: u64) -> u64 {
+    let description = Value::from_bits(description);
+    if description == Value::EMPTY || description.is_undefined() {
+        return SymbolConstructor::create_symbol(vm, None).0;
+    }
+    if !description.is_string() {
+        return Value::EMPTY.0;
+    }
+    SymbolConstructor::create_symbol(vm, Some(description.as_string().utf16_string())).0
+}
+
+/// `symbol.toString()` of a symbol, or the empty value for other `this` values.
+#[jit_abi]
+extern "C" fn symbol_to_string(vm: &Vm, symbol: u64) -> u64 {
+    let symbol = Value::from_bits(symbol);
+    if !symbol.is_symbol() {
+        return Value::EMPTY.0;
+    }
+    SymbolPrototype::descriptive_string(vm, symbol.as_symbol()).0
+}
+
 /// `regexp.test(string)`, or the empty value when the call needs the ordinary path.
 #[jit_abi]
 extern "C" fn regexp_test(vm: &Vm, regexp: u64, string_value: u64) -> u64 {
@@ -690,12 +1243,371 @@ extern "C" fn regexp_exec(vm: &Vm, regexp: u64, string_value: u64) -> u64 {
         .map_or(Value::EMPTY.0, |result| result.0)
 }
 
+/// `regexp[Symbol.match](string)`, or the empty value where it would run code or throw.
+#[jit_abi]
+extern "C" fn regexp_symbol_match(vm: &Vm, regexp: u64, string_value: u64) -> u64 {
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    let Some(regexp) = RegExpPrototype::known_unmodified_regexp(realm, Value::from_bits(regexp)) else {
+        return declined(vm);
+    };
+    running_no_code(
+        vm,
+        RegExpPrototype::symbol_match_fast_path(vm, realm, regexp, string(string_value).as_string()).ok(),
+    )
+}
+
+/// `regexp[Symbol.search](string)`, or the empty value where it would run code or throw.
+#[jit_abi]
+extern "C" fn regexp_symbol_search(vm: &Vm, regexp: u64, string_value: u64) -> u64 {
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    let Some(regexp) = RegExpPrototype::known_unmodified_regexp(realm, Value::from_bits(regexp)) else {
+        return declined(vm);
+    };
+    running_no_code(
+        vm,
+        RegExpPrototype::symbol_search_fast_path(vm, regexp, string(string_value).as_string()).ok(),
+    )
+}
+
+/// `regexp[Symbol.replace](string, replace_string)` of a string replacement, or the empty value where it would run
+/// code or throw.
+#[jit_abi]
+extern "C" fn regexp_symbol_replace(vm: &Vm, regexp: u64, string_value: u64, replace_string: u64) -> u64 {
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    let Some(regexp) = RegExpPrototype::known_unmodified_regexp(realm, Value::from_bits(regexp)) else {
+        return declined(vm);
+    };
+    let string_value = string(string_value).as_string();
+    let replace_string = string(replace_string).as_string();
+    let Some(replacement) = StringPrototype::literal_replacement_that_fits(string_value, &replace_string) else {
+        return declined(vm);
+    };
+    running_no_code(
+        vm,
+        RegExpPrototype::symbol_replace_running_no_code(vm, realm, regexp, string_value, replacement)
+            .ok()
+            .flatten(),
+    )
+}
+
+/// `regexp[Symbol.split](string, limit)`, for a limit that is a number or absent (the empty value) or undefined, or the
+/// empty value where it would run code or throw.
+#[jit_abi]
+extern "C" fn regexp_symbol_split(vm: &Vm, regexp: u64, string_value: u64, limit: u64) -> u64 {
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    let Some(regexp) = RegExpPrototype::known_unmodified_regexp(realm, Value::from_bits(regexp)) else {
+        return declined(vm);
+    };
+    let limit = match Value::from_bits(limit) {
+        absent if absent == Value::EMPTY => Value::UNDEFINED,
+        limit => limit,
+    };
+    running_no_code(
+        vm,
+        RegExpPrototype::symbol_split_running_no_code(vm, realm, regexp, string(string_value).as_string(), limit)
+            .ok()
+            .flatten(),
+    )
+}
+
+/// `regexp[Symbol.matchAll](string)`, or the empty value where it would run code or throw.
+#[jit_abi]
+extern "C" fn regexp_symbol_match_all(vm: &Vm, regexp: u64, string_value: u64) -> u64 {
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    let Some(regexp) = RegExpPrototype::known_unmodified_regexp(realm, Value::from_bits(regexp)) else {
+        return declined(vm);
+    };
+    running_no_code(
+        vm,
+        RegExpPrototype::symbol_match_all_fast_path(vm, realm, regexp, string(string_value).as_string()).ok(),
+    )
+}
+
+/// `iterator.next()` of a RegExp String iterator, or the empty value for other receivers, and where it would run code,
+/// or throw (see `RegExpStringIteratorPrototype::step()`).
+#[jit_abi]
+extern "C" fn regexp_string_iterator_next(vm: &Vm, iterator: u64) -> u64 {
+    let Some(iterator) = this_object::<RegExpStringIterator>(iterator) else {
+        return declined(vm);
+    };
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    running_no_code(
+        vm,
+        RegExpStringIteratorPrototype::step(vm, realm, iterator, true)
+            .ok()
+            .flatten(),
+    )
+}
+
+/// Whether the RegExp object a `this` value is has `flag`, as the getter of the flag returns it, or the empty value if
+/// it is no RegExp object.
+fn regexp_flag(regexp: u64, flag: RegExpFlags) -> u64 {
+    this_object::<RegExpObject>(regexp)
+        .map_or(Value::EMPTY, |regexp| Value::from_bool(regexp.flag_bits().has(flag)))
+        .0
+}
+
+/// `regexp.hasIndices`.
+#[jit_abi]
+extern "C" fn regexp_has_indices(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::HAS_INDICES)
+}
+
+/// `regexp.global`.
+#[jit_abi]
+extern "C" fn regexp_global(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::GLOBAL)
+}
+
+/// `regexp.ignoreCase`.
+#[jit_abi]
+extern "C" fn regexp_ignore_case(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::IGNORE_CASE)
+}
+
+/// `regexp.multiline`.
+#[jit_abi]
+extern "C" fn regexp_multiline(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::MULTILINE)
+}
+
+/// `regexp.dotAll`.
+#[jit_abi]
+extern "C" fn regexp_dot_all(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::DOT_ALL)
+}
+
+/// `regexp.unicode`.
+#[jit_abi]
+extern "C" fn regexp_unicode(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::UNICODE)
+}
+
+/// `regexp.unicodeSets`.
+#[jit_abi]
+extern "C" fn regexp_unicode_sets(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::UNICODE_SETS)
+}
+
+/// `regexp.sticky`.
+#[jit_abi]
+extern "C" fn regexp_sticky(_vm: &Vm, regexp: u64) -> u64 {
+    regexp_flag(regexp, RegExpFlags::STICKY)
+}
+
+/// A field of the time of a Temporal.PlainTime `this` value, or the empty value if it is no PlainTime.
+fn plain_time_field(plain_time: u64, field: impl FnOnce(&Time) -> i32) -> u64 {
+    this_object::<PlainTime>(plain_time)
+        .map_or(Value::EMPTY, |plain_time| Value::from_i32(field(&plain_time.time())))
+        .0
+}
+
+/// A field of the time of a Temporal.PlainDateTime `this` value, or the empty value if it is no PlainDateTime.
+fn plain_date_time_field(plain_date_time: u64, field: impl FnOnce(&Time) -> i32) -> u64 {
+    this_object::<PlainDateTime>(plain_date_time)
+        .map_or(Value::EMPTY, |plain_date_time| {
+            Value::from_i32(field(&plain_date_time.iso_date_time().time))
+        })
+        .0
+}
+
+/// `duration.years`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_years(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.years()))
+        .0
+}
+
+/// `duration.months`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_months(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.months()))
+        .0
+}
+
+/// `duration.weeks`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_weeks(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.weeks()))
+        .0
+}
+
+/// `duration.days`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_days(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.days()))
+        .0
+}
+
+/// `duration.hours`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_hours(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.hours()))
+        .0
+}
+
+/// `duration.minutes`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_minutes(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.minutes()))
+        .0
+}
+
+/// `duration.seconds`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_seconds(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.seconds()))
+        .0
+}
+
+/// `duration.milliseconds`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_milliseconds(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.milliseconds()))
+        .0
+}
+
+/// `duration.microseconds`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_microseconds(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.microseconds()))
+        .0
+}
+
+/// `duration.nanoseconds`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_duration_nanoseconds(_vm: &Vm, duration: u64) -> u64 {
+    this_object::<Duration>(duration)
+        .map_or(Value::EMPTY, |duration| Value::from_f64(duration.nanoseconds()))
+        .0
+}
+
+/// `instant.epochMilliseconds`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_instant_epoch_milliseconds(_vm: &Vm, instant: u64) -> u64 {
+    this_object::<Instant>(instant)
+        .map_or(Value::EMPTY, |instant| {
+            epoch_milliseconds(instant.epoch_nanoseconds().big_integer())
+        })
+        .0
+}
+
+/// `zonedDateTime.epochMilliseconds`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_zoned_date_time_epoch_milliseconds(_vm: &Vm, zoned_date_time: u64) -> u64 {
+    this_object::<ZonedDateTime>(zoned_date_time)
+        .map_or(Value::EMPTY, |zoned_date_time| {
+            epoch_milliseconds(zoned_date_time.epoch_nanoseconds().big_integer())
+        })
+        .0
+}
+
+/// `plainTime.hour`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_time_hour(_vm: &Vm, plain_time: u64) -> u64 {
+    plain_time_field(plain_time, |time| i32::from(time.hour))
+}
+
+/// `plainTime.minute`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_time_minute(_vm: &Vm, plain_time: u64) -> u64 {
+    plain_time_field(plain_time, |time| i32::from(time.minute))
+}
+
+/// `plainTime.second`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_time_second(_vm: &Vm, plain_time: u64) -> u64 {
+    plain_time_field(plain_time, |time| i32::from(time.second))
+}
+
+/// `plainTime.millisecond`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_time_millisecond(_vm: &Vm, plain_time: u64) -> u64 {
+    plain_time_field(plain_time, |time| i32::from(time.millisecond))
+}
+
+/// `plainTime.microsecond`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_time_microsecond(_vm: &Vm, plain_time: u64) -> u64 {
+    plain_time_field(plain_time, |time| i32::from(time.microsecond))
+}
+
+/// `plainTime.nanosecond`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_time_nanosecond(_vm: &Vm, plain_time: u64) -> u64 {
+    plain_time_field(plain_time, |time| i32::from(time.nanosecond))
+}
+
+/// `plainDateTime.hour`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_date_time_hour(_vm: &Vm, plain_date_time: u64) -> u64 {
+    plain_date_time_field(plain_date_time, |time| i32::from(time.hour))
+}
+
+/// `plainDateTime.minute`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_date_time_minute(_vm: &Vm, plain_date_time: u64) -> u64 {
+    plain_date_time_field(plain_date_time, |time| i32::from(time.minute))
+}
+
+/// `plainDateTime.second`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_date_time_second(_vm: &Vm, plain_date_time: u64) -> u64 {
+    plain_date_time_field(plain_date_time, |time| i32::from(time.second))
+}
+
+/// `plainDateTime.millisecond`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_date_time_millisecond(_vm: &Vm, plain_date_time: u64) -> u64 {
+    plain_date_time_field(plain_date_time, |time| i32::from(time.millisecond))
+}
+
+/// `plainDateTime.microsecond`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_date_time_microsecond(_vm: &Vm, plain_date_time: u64) -> u64 {
+    plain_date_time_field(plain_date_time, |time| i32::from(time.microsecond))
+}
+
+/// `plainDateTime.nanosecond`, or the empty value if the `this` value is no Temporal object of its kind.
+#[jit_abi]
+extern "C" fn temporal_plain_date_time_nanosecond(_vm: &Vm, plain_date_time: u64) -> u64 {
+    plain_date_time_field(plain_date_time, |time| i32::from(time.nanosecond))
+}
+
 /// `array.concat(argument)`, or the empty value where the call needs the ordinary path.
 #[jit_abi]
 extern "C" fn array_concat(vm: &Vm, receiver: u64, argument: u64) -> u64 {
     crate::runtime::array_prototype::try_concat_arrays(vm, Value::from_bits(receiver), Value::from_bits(argument))
         .unwrap_or(Value::EMPTY)
         .0
+}
+
+/// `ArraySpeciesCreate(originalArray, length)` of the builtins written in JavaScript, where it is ArrayCreate(length)
+/// in the calling realm, whose abstract operation the builder checked it is, or the empty value.
+#[jit_abi]
+extern "C" fn array_species_create(vm: &Vm, _receiver: u64, original_array: u64, length: i32) -> u64 {
+    let original_array = Value::from_bits(original_array);
+    // NB: The builtins pass an object and a length from ToLength, which is never negative.
+    if length < 0 || !original_array.is_object() {
+        return Value::EMPTY.0;
+    }
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    if !crate::runtime::array_prototype::array_species_create_is_array_create(vm, realm, &original_array.as_object()) {
+        return Value::EMPTY.0;
+    }
+    // NB: ArrayCreate throws only for lengths above 2^32 - 1.
+    let array = Array::create(vm, realm, length as u64, None).must();
+    crate::runtime::intrinsics::reserve_species_array_elements(&array, length as u64);
+    Value::from_object(array).0
 }
 
 /// `array.includes(search_element, from_index)` of a simple packed array, or the empty value.
@@ -803,6 +1715,19 @@ fn bigint_modulo(
     }
 }
 
+/// `array.slice(start, end)` of a simple packed array, or the empty value where the call needs the ordinary path.
+#[jit_abi]
+extern "C" fn array_slice(vm: &Vm, receiver: u64, start: i32, end: i32) -> u64 {
+    let receiver = Value::from_bits(receiver);
+    if !receiver.is_object() {
+        return Value::EMPTY.0;
+    }
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    crate::runtime::array_prototype::try_slice_packed_array(vm, realm, receiver.as_object(), start, end)
+        .unwrap_or(Value::EMPTY)
+        .0
+}
+
 /// `array.shift()`, or the empty value where the call needs the ordinary path.
 #[jit_abi]
 extern "C" fn array_shift(_vm: &Vm, receiver: u64) -> u64 {
@@ -815,6 +1740,18 @@ extern "C" fn array_shift(_vm: &Vm, receiver: u64) -> u64 {
         .0
 }
 
+/// `array.reverse()`, or the empty value where the call needs the ordinary path.
+#[jit_abi]
+extern "C" fn array_reverse(_vm: &Vm, receiver: u64) -> u64 {
+    let receiver = Value::from_bits(receiver);
+    if !receiver.is_object() {
+        return Value::EMPTY.0;
+    }
+    crate::runtime::array_prototype::try_reverse_array(receiver.as_object())
+        .unwrap_or(Value::EMPTY)
+        .0
+}
+
 /// Number.prototype.toString on a primitive number. Leave unboxing, coercion and errors to the builtin.
 #[jit_abi]
 extern "C" fn number_to_string(vm: &Vm, receiver: u64, radix: i32) -> u64 {
@@ -823,6 +1760,62 @@ extern "C" fn number_to_string(vm: &Vm, receiver: u64, radix: i32) -> u64 {
         return Value::EMPTY.0;
     }
     NumberPrototype::to_string_with_radix(vm, number, radix as u32).0
+}
+
+/// ToIntegerOrInfinity of a digit count that is absent (the empty value) or undefined, as None, or of a number, or
+/// None inside the Option for other values, whose conversion may run code.
+fn digit_count(value: u64) -> Option<Option<f64>> {
+    let value = Value::from_bits(value);
+    if value.is_empty() || value.is_undefined() {
+        return Some(None);
+    }
+    if !value.is_number() {
+        return None;
+    }
+    Some(Some(to_integer_or_infinity(value.as_f64())))
+}
+
+/// `x.toFixed(fraction_digits)` of a number or Number object, or the empty value where the builtin throws or the
+/// conversion of the digit count may run code.
+#[jit_abi]
+extern "C" fn number_to_fixed(vm: &Vm, receiver: u64, fraction_digits: u64) -> u64 {
+    let Some(number) = number_prototype::number_value(Value::from_bits(receiver)) else {
+        return Value::EMPTY.0;
+    };
+    let Some(fraction_digits) = digit_count(fraction_digits) else {
+        return Value::EMPTY.0;
+    };
+    NumberPrototype::fixed_string(vm, number, fraction_digits.unwrap_or(0.0))
+        .unwrap_or(Value::EMPTY)
+        .0
+}
+
+/// `x.toPrecision(precision)` of a number or Number object, or the empty value (see `number_to_fixed()`).
+#[jit_abi]
+extern "C" fn number_to_precision(vm: &Vm, receiver: u64, precision: u64) -> u64 {
+    let Some(number) = number_prototype::number_value(Value::from_bits(receiver)) else {
+        return Value::EMPTY.0;
+    };
+    let Some(precision) = digit_count(precision) else {
+        return Value::EMPTY.0;
+    };
+    NumberPrototype::precision_string(vm, number, precision)
+        .unwrap_or(Value::EMPTY)
+        .0
+}
+
+/// `x.toExponential(fraction_digits)` of a number or Number object, or the empty value (see `number_to_fixed()`).
+#[jit_abi]
+extern "C" fn number_to_exponential(vm: &Vm, receiver: u64, fraction_digits: u64) -> u64 {
+    let Some(number) = number_prototype::number_value(Value::from_bits(receiver)) else {
+        return Value::EMPTY.0;
+    };
+    let Some(fraction_digits) = digit_count(fraction_digits) else {
+        return Value::EMPTY.0;
+    };
+    NumberPrototype::exponential_string(vm, number, fraction_digits)
+        .unwrap_or(Value::EMPTY)
+        .0
 }
 
 /// The object of class `T` (a Map, a Set, ...) a `this` value is, if it is one. The builtins throw for other `this`
@@ -1269,6 +2262,146 @@ extern "C" fn new_typed_array(vm: &Vm, constructor_value: u64, length: i32) -> u
     construct_typed_array_of_length(vm, realm, kind, length, constructor)
         .map_or(Value::EMPTY, Value::from_object)
         .0
+}
+
+/// `shared_array_buffer.byteLength`, or the empty value if the `this` value is no SharedArrayBuffer or a growable one,
+/// whose length another thread may change.
+#[jit_abi]
+extern "C" fn shared_array_buffer_byte_length(_vm: &Vm, array_buffer_value: u64) -> u64 {
+    this_object::<ArrayBuffer>(array_buffer_value)
+        .filter(|array_buffer| array_buffer.is_shared_array_buffer() && array_buffer.is_fixed_length())
+        .map_or(Value::EMPTY, |array_buffer| {
+            shared_array_buffer_byte_length_value(&array_buffer)
+        })
+        .0
+}
+
+/// `typed_array.buffer`, or the empty value if the `this` value is no typed array.
+#[jit_abi]
+extern "C" fn typed_array_buffer(_vm: &Vm, typed_array_value: u64) -> u64 {
+    this_object::<TypedArrayBase>(typed_array_value)
+        .map_or(Value::EMPTY, |typed_array| {
+            Value::from_object(typed_array.viewed_array_buffer())
+        })
+        .0
+}
+
+/// `value[Symbol.toStringTag]` of the getter of %TypedArray%.prototype.
+#[jit_abi]
+extern "C" fn typed_array_to_string_tag(vm: &Vm, value: u64) -> u64 {
+    typed_array_to_string_tag_value(vm, Value::from_bits(value)).0
+}
+
+/// `ArrayBuffer.isView(argument)`, for the empty value if the call passes no argument.
+#[jit_abi]
+extern "C" fn array_buffer_is_view(_vm: &Vm, _receiver: u64, argument: u64) -> u64 {
+    u64::from(is_view(Value::from_bits(argument)))
+}
+
+/// `typed_array.set(source, target_offset)` for an int32 target offset, or the empty value if the `this` value is no
+/// typed array, the offset is negative, or the steps would run code, clone a buffer or throw.
+#[jit_abi]
+extern "C" fn typed_array_set(vm: &Vm, typed_array_value: u64, source: u64, target_offset: i32) -> u64 {
+    let (Some(typed_array), Ok(target_offset)) = (
+        this_object::<TypedArrayBase>(typed_array_value),
+        usize::try_from(target_offset),
+    ) else {
+        return declined(vm);
+    };
+    if !set_typed_array_without_running_code(vm, &typed_array, target_offset, Value::from_bits(source)) {
+        return declined(vm);
+    }
+    Value::UNDEFINED.0
+}
+
+/// `typed_array.fill(value, start, end)` for an int32 start and an int32 or undefined end (the empty value if the call
+/// passes none), or the empty value if the `this` value is no typed array or is out of bounds, or the value is not of
+/// the type of its elements or the end of another type, which take steps that may run code.
+#[jit_abi]
+extern "C" fn typed_array_fill(vm: &Vm, typed_array_value: u64, value: u64, start: i32, end: u64) -> u64 {
+    let Some(typed_array) = this_object::<TypedArrayBase>(typed_array_value) else {
+        return declined(vm);
+    };
+    let (value, end) = (Value::from_bits(value), Value::from_bits(end));
+    // NB: ToBigInt of a BigInt, ToNumber of a Number and ToIntegerOrInfinity of an int32 are the values themselves.
+    let converts_to_itself = if typed_array.content_type() == ContentType::BigInt {
+        value.is_bigint()
+    } else {
+        value.is_number()
+    };
+    if !converts_to_itself || !(end.is_empty() || end.is_undefined() || end.is_int32()) {
+        return declined(vm);
+    }
+    let Some(typed_array_record) = typed_array_record_if_valid(&typed_array, Order::SeqCst) else {
+        return declined(vm);
+    };
+    let length = typed_array_length(&typed_array_record);
+    let relative_end = if end.is_int32() {
+        f64::from(end.as_i32())
+    } else {
+        length as f64
+    };
+    let k = clamped_relative_index(f64::from(start), length);
+    let final_ = clamped_relative_index(relative_end, length);
+    if !fill_typed_array(vm, &typed_array, value, k, final_) {
+        return declined(vm);
+    }
+    typed_array_value
+}
+
+/// `typed_array.subarray(begin, end)` for an int32 begin and an int32 or undefined end (the empty value if the call
+/// passes none), or the empty value if the `this` value is no typed array or is out of bounds, the end is of another
+/// type, or the steps would run code to find the constructor of the new view (see `subarray_without_running_code()`).
+#[jit_abi]
+extern "C" fn typed_array_subarray(vm: &Vm, typed_array_value: u64, begin: i32, end: u64) -> u64 {
+    let Some(typed_array) = this_object::<TypedArrayBase>(typed_array_value) else {
+        return declined(vm);
+    };
+    let end = Value::from_bits(end);
+    let end = if end.is_empty() || end.is_undefined() {
+        None
+    } else if end.is_int32() {
+        Some(end.as_i32())
+    } else {
+        return declined(vm);
+    };
+    let realm = vm.current_realm().expect("JIT code runs in a realm");
+    running_no_code(
+        vm,
+        subarray_without_running_code(vm, realm, typed_array, begin, end).map(Value::from_object),
+    )
+}
+
+/// `new C(length)` of the ArrayBuffer or SharedArrayBuffer constructor C (the `this` value) as its construct() makes
+/// it, in the realm of C, or the empty value if the `this` value is no such constructor, or the length is negative, too
+/// long or cannot be allocated.
+fn new_array_buffer_of_length(vm: &Vm, constructor_value: u64, length: i32, is_shared: Shared) -> u64 {
+    let Some(constructor) = this_object::<FunctionObject>(constructor_value) else {
+        return declined(vm);
+    };
+    let is_constructor = match is_shared {
+        Shared::No => constructor.is::<ArrayBufferConstructor>(),
+        Shared::Yes => constructor.is::<SharedArrayBufferConstructor>(),
+    };
+    let (true, Some(realm), Ok(length)) = (is_constructor, constructor.realm(), usize::try_from(length)) else {
+        return declined(vm);
+    };
+    running_no_code(
+        vm,
+        construct_array_buffer_of_length(vm, realm, constructor.upcast(), is_shared, length).map(Value::from_object),
+    )
+}
+
+/// `new ArrayBuffer(length)` (see `new_array_buffer_of_length()`).
+#[jit_abi]
+extern "C" fn new_array_buffer(vm: &Vm, constructor_value: u64, length: i32) -> u64 {
+    new_array_buffer_of_length(vm, constructor_value, length, Shared::No)
+}
+
+/// `new SharedArrayBuffer(length)` (see `new_array_buffer_of_length()`).
+#[jit_abi]
+extern "C" fn new_shared_array_buffer(vm: &Vm, constructor_value: u64, length: i32) -> u64 {
+    new_array_buffer_of_length(vm, constructor_value, length, Shared::Yes)
 }
 
 /// `data_view.get<type>(index, little_endian)` of the element type `element_type`, for an index and a byte order (not

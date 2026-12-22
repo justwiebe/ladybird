@@ -115,8 +115,11 @@ bool open_navigation_in_elytra_peek(WebContentPage& page, CanonicalNavigable con
     if (!view->elytra_peek_policy().take_followed_link(url, view->url(), followed_in))
         return false;
 
+    // NB: The Hub's record of the source document says whether it allows downloading, which its process does not.
+    auto source_snapshot_params = request->source_snapshot_params;
+    source_snapshot_params.allows_downloading = source->allows_downloading();
     auto navigation_id = generate_random_uuid();
-    view->on_open_in_elytra_peek({
+    Web::HTML::PreparedNavigationDescriptor descriptor {
         .url = url,
         .document_resource = {},
         .history_handling = Web::Bindings::NavigationHistoryBehavior::Push,
@@ -126,11 +129,13 @@ bool open_navigation_in_elytra_peek(WebContentPage& page, CanonicalNavigable con
         .navigation_id = Utf16String::from_ascii_without_validation(navigation_id.bytes()),
         .initial_insertion = Web::HTML::InitialInsertion::No,
         .csp_navigation_type = request->csp_navigation_type,
-        .source_snapshot_params = request->source_snapshot_params,
+        .source_snapshot_params = move(source_snapshot_params),
         .initiator_origin_snapshot = request->initiator_origin,
         .initiator_base_url_snapshot = request->initiator_base_url.value_or(URL::about_blank()),
-        .source_page_id = source->page->id(),
-    });
+        .source_page_id = source->page_id,
+    };
+    auto blob_url = BlobURLHandle::for_url(page.client().session().blob_url_store.ptr(), url);
+    view->on_open_in_elytra_peek({ move(descriptor), source.release_value(), move(blob_url) });
     return true;
 }
 

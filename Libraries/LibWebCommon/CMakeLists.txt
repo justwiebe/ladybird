@@ -7,6 +7,7 @@ set(SOURCES
     ContentSecurityPolicy/Directives/SourceExpression.cpp
     ContentSecurityPolicy/Policy.cpp
     ContentSecurityPolicy/PolicyList.cpp
+    ContentSecurityPolicy/RemoteViolationDirective.cpp
     ContentSecurityPolicy/SerializedPolicy.cpp
     CSS/PreferredColorScheme.cpp
     CSS/StyleSheetIdentifier.cpp
@@ -29,6 +30,7 @@ set(SOURCES
     NotificationsAPI/NotificationData.cpp
     HTML/BroadcastChannelMessage.cpp
     HTML/BrowsingContext.cpp
+    HTML/CORSSettingAttribute.cpp
     HTML/CrossOrigin/OpenerPolicy.cpp
     HTML/CrossOrigin/OpenerPolicyEnforcement.cpp
     HTML/CrossProcessId.cpp
@@ -44,6 +46,7 @@ set(SOURCES
     HTML/POSTResource.cpp
     HTML/PreparedNavigationDescriptor.cpp
     HTML/RegistrableDomainSuffix.cpp
+    HTML/RendererSeed.cpp
     HTML/ReplicatedNavigableState.cpp
     HTML/SameDocumentNavigationEntry.cpp
     HTML/SandboxingFlagSet.cpp
@@ -139,7 +142,9 @@ invoke_py_generator(
 
 compile_ipc(ContentSecurityPolicy/RemoteViolationDirective.ipc ContentSecurityPolicy/RemoteViolationDirectiveCodecs.h)
 compile_ipc(Fetch/Engine/NetworkActivity.ipc Fetch/Engine/NetworkActivityCodecs.h)
+compile_ipc(HTML/CORSSettingAttribute.ipc HTML/CORSSettingAttributeCodecs.h)
 compile_ipc(HTML/NavigationResponse.ipc HTML/NavigationResponseCodecs.h)
+compile_ipc(HTML/ResourceRequestSettings.ipc HTML/ResourceRequestSettingsCodecs.h)
 compile_ipc(MixedContent/ProhibitsMixedSecurityContexts.ipc MixedContent/ProhibitsMixedSecurityContextsCodecs.h)
 compile_ipc(Page/AsyncScrollNodeStableID.ipc Page/AsyncScrollNodeStableIDCodecs.h)
 compile_ipc(Page/InputEvent.ipc Page/InputEventCodecs.h)
@@ -156,6 +161,12 @@ compile_ipc(WebView/AccessibilityNodeData.ipc WebView/AccessibilityNodeDataCodec
 compile_ipc(WebView/DictionaryLookup.ipc WebView/DictionaryLookupCodecs.h)
 compile_ipc(WebDriver/BiDi.ipc WebDriver/BiDiCodecs.h)
 compile_ipc(WebExtensions/ContentScripts.ipc WebExtensions/ContentScriptsCodecs.h)
+
+# NB: The renderer, Hub and the ScreenCaptureServer share these types, which C++ only has from here. Only Rust speaks the
+#     protocols between the renderer and the server, so only Rust generates them.
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/Libraries/LibScreenCapture)
+compile_ipc(${LADYBIRD_SOURCE_DIR}/Libraries/LibScreenCapture/ScreenCaptureTypes.ipc ${CMAKE_BINARY_DIR}/Libraries/LibScreenCapture/ScreenCaptureTypes.h)
+compile_ipc(${LADYBIRD_SOURCE_DIR}/Libraries/LibScreenCapture/DisplayCaptureRequest.ipc ${CMAKE_BINARY_DIR}/Libraries/LibScreenCapture/DisplayCaptureRequest.h)
 
 # NB: The protocols between the UI process and the processes it hosts web content in only use LibWebCommon types, so
 #     both sides generate their endpoints from here.
@@ -175,6 +186,8 @@ compile_ipc(${LADYBIRD_SOURCE_DIR}/Services/WebContent/WebWorkerServer.ipc ${CMA
 set(GENERATED_SOURCES
     CSS/PropertyList.cpp
     CSS/PseudoElement.h
+    ../LibScreenCapture/DisplayCaptureRequest.h
+    ../LibScreenCapture/ScreenCaptureTypes.h
     ../../Services/WebContent/WebContentClientEndpoint.h
     ../../Services/WebContent/WebContentServerEndpoint.h
     ../../Services/WebContent/WebContentTestClientEndpoint.h

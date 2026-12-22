@@ -8,10 +8,12 @@
 #pragma once
 
 #include <AK/Function.h>
+#include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Omnibox.h>
 #include <LibWebView/Settings.h>
+#include <LibWebView/TabIndicators.h>
 
 #include <QPointer>
 #include <QString>
@@ -61,10 +63,13 @@ public:
     // The translate button stands in the field, before the bookmark star, while the page can be translated.
     void set_translate_action(QAction*);
     QWidget& translate_button() const;
-    // Shows, while the page uses the user's location or microphone, a chip that says so.
-    void set_location_in_use(bool);
-    void set_microphone_in_use(bool);
-    void set_camera_in_use(bool);
+    // Shows, while the page uses something of the user's, such as their location or microphone, a chip that says so.
+    void set_in_use(WebView::TabIndicator, bool);
+    // Changes what the chip says, for what the page uses that can be one thing or another, such as a screen or a window.
+    void describe_in_use(WebView::TabIndicator, QString const& text, QString const& tool_tip);
+    QWidget& in_use_chip(WebView::TabIndicator) const;
+    // The chip looks pressed while the given menu, which it opened, is open.
+    void follow_in_use_menu(WebView::TabIndicator, QWidget& menu);
 
     Optional<URL::URL const&> url() const { return m_url; }
     void set_url(Optional<URL::URL>);
@@ -90,6 +95,8 @@ public:
     Function<void()> on_zoom_requested;
     // Asks for the page's translation menu, shown when the translate button is clicked.
     Function<void()> on_translate_requested;
+    // Asks for the menu that stops what the page shares, shown when the chip that says so is clicked.
+    Function<void()> on_display_sharing_menu_requested;
     QWidget& trailing_action_button() const;
     QWidget& site_settings_button() const;
     Function<void(String, Optional<URL::URL>, WebView::OmniboxDestinationKind)> on_navigation;
@@ -122,6 +129,7 @@ private:
     int editing_url_position_for_display_position(int) const;
     void update_text_margins();
     void fit_in_use_chips();
+    InUseChip& in_use_chip_for(WebView::TabIndicator) const;
     int in_use_chips_width_beyond_icons() const;
     int trailing_text_margin() const;
     void update_trailing_item_positions();
@@ -168,9 +176,7 @@ private:
     QToolButton* m_zoom_indicator_button { nullptr };
     QGraphicsOpacityEffect* m_zoom_indicator_opacity { nullptr };
     QVariantAnimation* m_zoom_indicator_fade { nullptr };
-    InUseChip* m_location_in_use_chip { nullptr };
-    InUseChip* m_microphone_in_use_chip { nullptr };
-    InUseChip* m_camera_in_use_chip { nullptr };
+    Vector<InUseChip*> m_in_use_chips;
     QLabel* m_completion_title { nullptr };
     // The editing icon on the button, unless it has to be set afresh.
     Optional<WebView::Omnibox::EditingIcon::Kind> m_editing_icon_kind;

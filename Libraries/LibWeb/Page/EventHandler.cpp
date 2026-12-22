@@ -16,6 +16,7 @@
 #include <LibGC/RootHashTable.h>
 #include <LibGC/RootVector.h>
 #include <LibGfx/Bitmap.h>
+#include <LibURL/Parser.h>
 #include <LibUnicode/CharacterTypes.h>
 #include <LibUnicode/Segmenter.h>
 #include <LibWeb/CSS/ComputedValues.h>
@@ -32,6 +33,7 @@
 #include <LibWeb/DOM/StaticRange.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/Editing/EditingHistory.h>
+#include <LibWeb/FileAPI/BlobURLStore.h>
 #include <LibWeb/Gamepad/NavigatorGamepad.h>
 #include <LibWeb/HTML/DragDataStore.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
@@ -2904,6 +2906,36 @@ void EventHandler::maybe_show_context_menu(GC::Ref<DOM::Node> node, MouseEventCo
     show_context_menu(node, viewport_position, modifiers, coordinates);
 }
 
+// A URL for the blob of a revoked URL that an element loaded, until the browser process holds the blob.
+class BlobURLForContextMenu {
+    AK_MAKE_NONCOPYABLE(BlobURLForContextMenu);
+    AK_MAKE_NONMOVABLE(BlobURLForContextMenu);
+
+public:
+    BlobURLForContextMenu(DOM::Document& document, URL::URL const& loaded_url)
+        : m_document(document)
+        , m_url(FileAPI::add_url_for_blob_of_revoked_url(document, loaded_url))
+    {
+    }
+
+    ~BlobURLForContextMenu()
+    {
+        if (m_url.has_value())
+            m_document->page().client().page_did_remove_blob_url_entries(m_document->relevant_settings_object(), { *m_url });
+    }
+
+    Optional<URL::URL> url() const
+    {
+        if (!m_url.has_value())
+            return {};
+        return URL::Parser::basic_parse(m_url->utf16_view());
+    }
+
+private:
+    GC::Ref<DOM::Document> m_document;
+    Optional<Utf16String> m_url;
+};
+
 void EventHandler::show_context_menu(GC::Ref<DOM::Node> target, CSSPixelPoint viewport_position, unsigned modifiers, Optional<MouseEventCoordinates const&> mouse_coordinates)
 {
     auto document = m_navigable->active_document();
@@ -2975,8 +3007,13 @@ void EventHandler::show_context_menu(GC::Ref<DOM::Node> target, CSSPixelPoint vi
 
     auto const* link = target->enclosing_link_element();
     Optional<URL::URL> link_url;
-    if (link)
+    Optional<ByteString> link_download_filename;
+    if (link) {
         link_url = document->encoding_parse_url(link->hyperlink_href());
+        link_download_filename = link->attribute(HTML::AttributeNames::download).map([](auto const& filename) {
+            return filename.utf16_view().to_utf8_but_should_be_ported_to_utf16().to_byte_string();
+        });
+    }
 
     // NB: An image without a source has nothing for the image menu to act on.
     auto* image_element = as_if<HTML::HTMLImageElement>(*context_menu_node);
@@ -2999,13 +3036,18 @@ void EventHandler::show_context_menu(GC::Ref<DOM::Node> target, CSSPixelPoint vi
             link_navigation = HTML::prepare_navigation_from_document(*document, *link_url, link->hyperlink_referrer_policy());
 
         Optional<String> image_mime_type;
-        if (auto request = image_element->current_shared_resource_request())
+        Optional<BlobURLForContextMenu> blob_url;
+        if (auto request = image_element->current_shared_resource_request()) {
             image_mime_type = request->image_mime_type();
+            blob_url.emplace(image_element->document(), request->url());
+            if (auto url = blob_url->url(); url.has_value())
+                image_url = url.release_value();
+        }
 
         auto navigation = HTML::prepare_navigation_from_document(image_element->document(), image_url.release_value(), ReferrerPolicy::ReferrerPolicy::EmptyString);
         m_navigable->page().record_context_menu_request({}, { .kind = Page::ContextMenuRequest::Kind::Image, .target = *image_element, .position = page_viewport_position, .link_url = move(link_url), .image_mime_type = image_mime_type });
         m_navigable->page().did_request_image_context_menu(image_element->unique_id());
-        m_navigable->page().client().page_did_request_image_context_menu(local_root_id, m_navigable->id(), page_viewport_position, move(navigation), "", modifiers, image_can_be_copied, move(link_navigation), move(image_mime_type));
+        m_navigable->page().client().page_did_request_image_context_menu(local_root_id, m_navigable->id(), page_viewport_position, move(navigation), "", modifiers, image_can_be_copied, move(link_navigation), move(link_download_filename), move(image_mime_type), image_element->request_settings());
     } else if (link) {
         // A selected range is only offered when the click lands within it.
         if (mouse_coordinates.has_value()) {
@@ -3019,7 +3061,7 @@ void EventHandler::show_context_menu(GC::Ref<DOM::Node> target, CSSPixelPoint vi
             auto const& element = *link;
             auto navigation = HTML::prepare_navigation_from_document(*document, link_url.release_value(), element.hyperlink_referrer_policy());
             m_navigable->page().record_context_menu_request({}, { .kind = Page::ContextMenuRequest::Kind::Link, .target = const_cast<DOM::Element&>(element), .position = page_viewport_position });
-            m_navigable->page().client().page_did_request_link_context_menu(local_root_id, m_navigable->id(), page_viewport_position, move(navigation), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers, selected_text_range_at_context_menu_position());
+            m_navigable->page().client().page_did_request_link_context_menu(local_root_id, m_navigable->id(), page_viewport_position, move(navigation), link->get_attribute_value(HTML::AttributeNames::target).to_byte_string(), modifiers, selected_text_range_at_context_menu_position(), move(link_download_filename));
         }
     } else if (is<HTML::HTMLMediaElement>(*context_menu_node)) {
         auto& media_element = as<HTML::HTMLMediaElement>(*context_menu_node);
@@ -3048,11 +3090,16 @@ void EventHandler::show_context_menu(GC::Ref<DOM::Node> target, CSSPixelPoint vi
         if (media_element.can_change_playback_rate())
             menu.playback_rate = media_element.playback_rate();
 
-        auto navigation = menu.media_url.map([&](auto const& url) {
-            return HTML::prepare_navigation_from_document(media_element.document(), url, ReferrerPolicy::ReferrerPolicy::EmptyString);
+        Optional<BlobURLForContextMenu> blob_url;
+        if (auto fetched_url = media_element.fetched_url(); fetched_url.has_value())
+            blob_url.emplace(media_element.document(), *fetched_url);
+
+        auto navigation = menu.media_url.map([&](auto const& current_src) {
+            auto url = blob_url.has_value() ? blob_url->url() : Optional<URL::URL> {};
+            return HTML::prepare_navigation_from_document(media_element.document(), url.value_or(current_src), ReferrerPolicy::ReferrerPolicy::EmptyString);
         });
         m_navigable->page().record_context_menu_request({}, { .kind = Page::ContextMenuRequest::Kind::Media, .target = media_element, .position = page_viewport_position, .media = menu });
-        m_navigable->page().did_request_media_context_menu(media_element.unique_id(), local_root_id, m_navigable->id(), page_viewport_position, "", modifiers, menu, move(navigation));
+        m_navigable->page().did_request_media_context_menu(media_element.unique_id(), local_root_id, m_navigable->id(), page_viewport_position, "", modifiers, menu, move(navigation), { .cors_setting = media_element.crossorigin() });
     } else {
         Optional<ContextMenuMisspelling> misspelling;
         if (mouse_coordinates.has_value()) {
@@ -4553,24 +4600,20 @@ void EventHandler::dispatch_chrome_widget_pointer_event(Optional<Compositing::Ru
         m_resize_capture_document = document;
 }
 
-static Gfx::Cursor resolve_cursor(Layout::NodeWithStyle const& layout_node, Layout::NodeWithStyle const* cursor_values_owner, ReadonlySpan<CSS::ComputedValuesFFI::ComputedCursor> cursor_data, Gfx::StandardCursor auto_cursor)
+static Gfx::Cursor resolve_cursor(Layout::NodeWithStyle const& layout_node, Layout::NodeWithStyle const* cursor_values_owner, ReadonlySpan<CSS::ComputedValuesFFI::ComputedCursor> cursor_data, CSS::WritingMode writing_mode, bool shows_text = false)
 {
     ReadonlySpan<RefPtr<CSS::CursorStyleValue const>> cursor_style_values;
     if (cursor_values_owner)
         cursor_style_values = cursor_values_owner->cursor_style_values();
+    auto const& host_node = cursor_values_owner ? *cursor_values_owner : layout_node;
     for (size_t index = 0; index < cursor_data.size(); ++index) {
         auto const& cursor = cursor_data[index];
-        if (!cursor.is_cursor_value) {
-            auto predefined = static_cast<CSS::CursorPredefined>(cursor.predefined);
-            if (predefined == CSS::CursorPredefined::Auto)
-                return auto_cursor;
-            return static_cast<Gfx::StandardCursor>(Layout::RustFFI::render_state_standard_cursor_for_css_cursor(to_underlying(predefined)));
-        }
+        if (!cursor.is_cursor_value)
+            return static_cast<Gfx::StandardCursor>(Layout::RustFFI::render_state_standard_cursor_for_css_cursor(cursor.predefined, shows_text, to_underlying(writing_mode)));
         auto cursor_style_value = index < cursor_style_values.size() ? cursor_style_values[index] : nullptr;
         if (!cursor_style_value)
             cursor_style_value = CSS::ComputedValues::InheritedUIValues::cursor_style_value(cursor);
         VERIFY(cursor_style_value);
-        auto const& host_node = cursor_values_owner ? *cursor_values_owner : layout_node;
         auto slot = cursor_values_owner ? Layout::Node::slot_id(cursor_values_owner) : Compositing::RustFFI::NodeSlotId_INVALID;
         auto image = Layout::RustFFI::layout_style_cursor_image(host_node.document_host(), slot, index, cursor_style_value->rust_style_value_data());
         if (auto image_cursor = cursor_style_value->make_image_cursor(layout_node, image); image_cursor.has_value())
@@ -4621,20 +4664,18 @@ void EventHandler::update_cursor(Layout::BegunRead const& read, Layout::Node con
                 && host_layout_node
                 && static_cast<CSS::UserSelect>(DOM::RustFFI::rust_layout_user_select_used_value(&host_layout_node->document(), host_layout_node->document_host(), &read, Layout::Node::slot_id(host_layout_node))) != CSS::UserSelect::None;
 
-            if (is_selectable_text_fragment || host_element->is_editable_or_editing_host() || is_over_text_control(*host_element)) {
-                if (host_node_with_style)
-                    return resolve_cursor(*host_node_with_style, cursor_values_owner, cursor_data, Gfx::StandardCursor::IBeam);
-                return resolve_cursor(*node_with_style.parent(), cursor_values_owner, cursor_data, Gfx::StandardCursor::IBeam);
+            auto shows_text = is_selectable_text_fragment || (host_element && (host_element->is_editable_or_editing_host() || is_over_text_control(*host_element)));
+            if (shows_text || (host_element && host_element->is_element() && host_node_with_style)) {
+                auto const& cursor_node = host_node_with_style ? *host_node_with_style : *node_with_style.parent();
+                return resolve_cursor(cursor_node, cursor_values_owner, cursor_data, cursor_values_owner->writing_mode(), shows_text);
             }
-            if (host_element && host_element->is_element() && host_node_with_style)
-                return resolve_cursor(*host_node_with_style, cursor_values_owner, cursor_data, Gfx::StandardCursor::Arrow);
 
             // AD-HOC: Area elements are never rendered, so they have no layout node of their own to resolve a cursor
             //         from. Resolve the cursor from the area's computed values instead, falling back to the layout
             //         node of the image that renders the area's image map for image cursors.
             if (auto const* area_element = as_if<HTML::HTMLAreaElement>(host_element.ptr())) {
                 if (auto area_computed_values = area_element->computed_style(); area_computed_values)
-                    return resolve_cursor(node_with_style, nullptr, area_computed_values->cursor(), Gfx::StandardCursor::Arrow);
+                    return resolve_cursor(node_with_style, nullptr, area_computed_values->cursor(), area_computed_values->writing_mode());
             }
         }
 

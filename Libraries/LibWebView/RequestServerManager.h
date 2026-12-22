@@ -20,6 +20,8 @@
 #include <LibRequests/CacheSizes.h>
 #include <LibRequests/RequestClient.h>
 #include <LibRequests/RequestControlClient.h>
+#include <LibURL/Origin.h>
+#include <LibURL/URL.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Forward.h>
 #include <RequestServer/SiteBinding.h>
@@ -39,6 +41,9 @@ struct NavigationRequestSites {
 struct NavigationFrame {
     u64 frame_id { 0 };
     i64 parent_frame_id { -1 };
+    Optional<URL::Origin> document_origin {};
+    Optional<URL::URL> inherited_url {};
+    Optional<URL::URL> parent_document_url {};
 
     bool operator==(NavigationFrame const&) const = default;
 };
@@ -54,7 +59,7 @@ public:
     // The top-level site whose requests this RequestServer makes, or nothing for the one that serves the UI process and
     // requests under no site.
     Optional<Utf16String> const& site() const { return m_site; }
-    BrowsingSession& session() const { return *m_session; }
+    BrowsingSession* session() const { return m_session.ptr(); }
     ByteString const& cache_path() const { return m_cache_path; }
 
     Requests::RequestControlClient& control_client() { return *m_control_client; }
@@ -76,9 +81,9 @@ public:
 private:
     friend class RequestServerManager;
 
-    RequestServerInstance(NonnullRefPtr<BrowsingSession>, Optional<Utf16String> site, ByteString cache_path);
+    RequestServerInstance(BrowsingSession&, Optional<Utf16String> site, ByteString cache_path);
 
-    NonnullRefPtr<BrowsingSession> m_session;
+    WeakPtr<BrowsingSession> m_session;
     Optional<Utf16String> m_site;
     ByteString m_cache_path;
 
@@ -153,6 +158,8 @@ public:
     // The process of the client is about to exit for good, such as for a discarded tab. If no other client of its
     // RequestServer is left then, nothing is likely to need that server soon, so it is retired right away.
     void retire_without_delay_once_disconnected(int client_id);
+
+    void retire_session(BrowsingSession&);
 
 private:
     ErrorOr<NonnullRefPtr<RequestServerInstance>> launch(NonnullRefPtr<BrowsingSession>, Optional<Utf16String> site);

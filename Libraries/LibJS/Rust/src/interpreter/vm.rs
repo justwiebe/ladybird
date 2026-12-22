@@ -627,6 +627,11 @@ pub struct CachedStrings {
     pub bigint: Gc<PrimitiveString>,
     pub function: Gc<PrimitiveString>,
     pub object_Object: Gc<PrimitiveString>,
+    pub object_Undefined: Gc<PrimitiveString>,
+    pub object_Null: Gc<PrimitiveString>,
+    pub object_String: Gc<PrimitiveString>,
+    pub object_Number: Gc<PrimitiveString>,
+    pub object_Boolean: Gc<PrimitiveString>,
 }
 
 macro_rules! define_well_known_symbols {
@@ -990,6 +995,8 @@ impl Vm {
         let heap = unsafe { Heap::new(gather_roots, context, options.become_thread_default_heap) };
         // SAFETY: As above.
         unsafe { heap.register_sweep_callback(sweep, context) };
+        // SAFETY: As above.
+        unsafe { heap.register_before_timer_collection_callback(install_finished_compiles, context) };
         vm.head.stack_base.set(heap.stack_bounds().0);
         vm.head
             .native_stack_limit
@@ -1038,6 +1045,11 @@ impl Vm {
             bigint: create_interned("bigint"),
             function: create_interned("function"),
             object_Object: create_interned("[object Object]"),
+            object_Undefined: create_interned("[object Undefined]"),
+            object_Null: create_interned("[object Null]"),
+            object_String: create_interned("[object String]"),
+            object_Number: create_interned("[object Number]"),
+            object_Boolean: create_interned("[object Boolean]"),
         });
 
         let _ = self.well_known_symbols.set(WellKnownSymbols::create(self));
@@ -2841,6 +2853,15 @@ unsafe extern "C" fn gather_roots(context: *mut c_void, visitor: *mut GCVisitor)
     // SAFETY: The heap was created with the VM as its context, and LibGC passes a live visitor.
     let (vm, mut visitor) = unsafe { (&*context.cast::<Vm>(), Visitor::from_raw(visitor)) };
     vm.gather_roots(&mut visitor);
+}
+
+/// Installs the compiles that finished since JavaScript last ran, before a collection that a timer starts. A compile
+/// job keeps every cell its snapshot refers to alive, which can be the whole document of a frame that went away, and
+/// nothing else would finish the job of a page that went quiet. Installed code lets go of realms that died.
+unsafe extern "C" fn install_finished_compiles(context: *mut c_void) {
+    // SAFETY: The callback was registered with the VM as its context.
+    let vm = unsafe { &*context.cast::<Vm>() };
+    crate::jit::tier_up::install_finished_compiles(vm);
 }
 
 unsafe extern "C" fn sweep(context: *mut c_void) {

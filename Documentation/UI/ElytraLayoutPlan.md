@@ -158,6 +158,5 @@ Some hooks stay inline, with a condition on the Elytra layout, because they chan
 
 ### Known debt
 
-- Phase 1 and 2 edits to QuietDesign.md's paragraphs (the Elytra rows), to move into ElytraLayout.md.
 - `TabBar.cpp` still holds about 55 hooks, for the sections and the chrome, as the sections replace much of the tab bar's vertical layout. Each is a line or two, so a conflict there is small. Should upstream rework the vertical tab bar's layout, `ElytraSidebarSections` may be better as a widget of its own (see "Widget" in phase 2).
 - `PageHost::set_corner_radius()` and `set_appkit_window_controls_hidden()` extend upstream's macOS page host and window code, which can't be reached from outside. They are small and general.

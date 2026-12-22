@@ -80,7 +80,7 @@ unsafe impl Trace for EcmascriptFunctionObjectStorage {
 }
 
 pub static ECMASCRIPT_FUNCTION_OBJECT_METHODS: ObjectMethods = ObjectMethods {
-    internal_get_own_property: EcmascriptFunctionObject::internal_get_own_property,
+    internal_get_own_property: Some(EcmascriptFunctionObject::internal_get_own_property),
     // NB: Functions answer for "length", "name" and "prototype" before creating them lazily, whatever their shape
     //     holds. They answer for other names like ordinary objects.
     is_cacheable_for_absence_of: |_, _, property_key| {
@@ -93,7 +93,7 @@ pub static ECMASCRIPT_FUNCTION_OBJECT_METHODS: ObjectMethods = ObjectMethods {
                 | ecmascript_function_flags::MAY_NEED_LAZY_PROTOTYPE_INSTANTIATION,
         )
     }),
-    internal_own_property_keys: EcmascriptFunctionObject::internal_own_property_keys,
+    internal_own_property_keys: Some(EcmascriptFunctionObject::internal_own_property_keys),
     internal_call: Some(EcmascriptFunctionObject::internal_call),
     internal_construct: Some(EcmascriptFunctionObject::internal_construct),
     has_constructor: |object| as_ecmascript_function(object).has_constructor(),
@@ -174,13 +174,16 @@ pub fn value_as_ecmascript_function_object(value: Value) -> Option<Gc<Ecmascript
     as_ecmascript_function_object(value.as_object())
 }
 
-fn performs_prepare_for_tail_call(vm: &Vm, function: Gc<FunctionObject>) -> bool {
+/// Whether `function` is one of the builtins that forward their call to another function, whose frames the legacy
+/// `caller` property and stack traces skip: JIT code calls and constructs their targets without them.
+pub(crate) fn forwards_its_call(vm: &Vm, function: Gc<FunctionObject>) -> bool {
     let Some(function) = function.upcast::<Object>().downcast::<RawNativeFunction>() else {
         return false;
     };
     FunctionPrototype::is_call_function(vm, &function)
         || FunctionPrototype::is_apply_function(vm, &function)
         || ReflectObject::is_apply_function(vm, &function)
+        || ReflectObject::is_construct_function(vm, &function)
 }
 
 fn prototype_for_function_kind(realm: Gc<Realm>, kind: FunctionKind) -> Gc<Object> {
@@ -1257,9 +1260,11 @@ impl EcmascriptFunctionObject {
                 return ControlFlow::Continue(());
             };
 
-            // NB: The spec has these built-ins perform PrepareForTailCall(), which discards their execution context
-            //     before they call this function. We don't implement it, so skip the frames we keep for them.
-            if performs_prepare_for_tail_call(vm, function) {
+            // NB: The spec has call, apply and Reflect.apply perform PrepareForTailCall(), which discards their
+            //     execution context before they call this function. We don't implement it, so skip the frames we keep
+            //     for them. JIT code calls and constructs the targets of these builtins and of Reflect.construct
+            //     without a frame of the builtin, so the frame of Reflect.construct is skipped too.
+            if forwards_its_call(vm, function) {
                 return ControlFlow::Continue(());
             }
 

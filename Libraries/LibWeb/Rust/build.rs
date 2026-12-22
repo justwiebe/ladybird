@@ -3583,6 +3583,7 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         "FfiQueryHandle".to_string(),
         "FfiMediaEnvironment".to_string(),
         "MediaFeatureEnvironment".to_string(),
+        "FfiViewportSize".to_string(),
         "FfiSteadyViewport".to_string(),
         "ParseContext".to_string(),
     ];
@@ -3597,15 +3598,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         .export
         .exclude
         .push("RandomFunctionIndex".to_string());
-    // A parse context names the lengths it resolves against as the computed values header declares them.
-    value_parser_config.export.rename.insert(
-        "FfiLengthResolutionContext".to_string(),
-        "Web::CSS::ComputedValuesFFI::FfiLengthResolutionContext".to_string(),
-    );
-    value_parser_config
-        .after_includes
-        .get_or_insert_with(String::new)
-        .push_str("\nnamespace Web::CSS::ComputedValuesFFI { struct FfiLengthResolutionContext; }");
     // A counter style's system is read as the style value header declares it.
     value_parser_config.export.rename.insert(
         "StyleValueData".to_string(),
@@ -3645,8 +3637,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/css/layer_names.rs"),
             manifest_dir.join("src/css/container_conditions.rs"),
             manifest_dir.join("src/css/font_feature_values.rs"),
-            manifest_dir.join("src/css/font_palette_values.rs"),
-            manifest_dir.join("src/css/font_matching.rs"),
             manifest_dir.join("src/css/keyframes.rs"),
             manifest_dir.join("src/css/style_rule.rs"),
             manifest_dir.join("src/css/scope_selectors.rs"),
@@ -3686,10 +3676,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         "FfiNodeRecordReads".to_string(),
         "FfiStyleSheetResourceContextEntry".to_string(),
         "FfiCustomFunctionEntry".to_string(),
-        // Only the host's font resolver, which the engine reaches by name, takes these.
-        "FfiFontResolutionRequest".to_string(),
-        "FfiResolvedFont".to_string(),
-        "FontResolutionFeatureInput".to_string(),
         // Record demands cross as their raw values, as rustc assumes a narrower parameter arrives zero-extended.
         "FfiRecordDemand".to_string(),
         "FfiPseudoElementRecordDemand".to_string(),
@@ -3742,6 +3728,7 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         ("NodeRef", "GC::Ref<Web::DOM::Node>"),
         ("RawNullableNodeRef", "Web::DOM::Node*"),
         ("FlyStringField", "AK::Utf16FlyString"),
+        ("Utf16FlyString", "AK::Utf16FlyString"),
         ("StringField", "AK::Utf16String"),
         ("HostElement", "Web::DOM::Element"),
         ("HostElementPtr", "void*"),
@@ -3817,6 +3804,7 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/css/style/bridge/records.rs"),
             manifest_dir.join("src/css/style/identities.rs"),
             manifest_dir.join("src/css/style/engine_calls.rs"),
+            manifest_dir.join("src/css/style/font_computer.rs"),
             manifest_dir.join("src/css/style/dom_inputs.rs"),
             manifest_dir.join("src/css/style/style_nodes.rs"),
             manifest_dir.join("src/css/style/arrivals.rs"),
@@ -3840,6 +3828,7 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/css/style/hover_lane.rs"),
             manifest_dir.join("src/css/element_states.rs"),
             manifest_dir.join("src/css/state_invalidation.rs"),
+            manifest_dir.join("src/platform/font_plugin.rs"),
             out_dir.join("ffi_state_fact_generated.rs"),
         ],
         out_dir,
@@ -3983,14 +3972,18 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         .get_or_insert_with(String::new)
         .push_str("\nnamespace Web::CSS::StyleEngineFFI { struct FfiAnimationEffectDescriptions; }");
 
-    let libgfx_font_source = manifest_dir.join("../../LibGfx/Rust/src/font.rs");
-    println!("cargo:rerun-if-changed={}", libgfx_font_source.display());
+    // LibGfx describes the font cascade that a style holds.
+    computed_values_config.export.rename.insert(
+        "FrozenFontListRef".to_string(),
+        "Gfx::FFI::FrozenFontListRef".to_string(),
+    );
+    computed_values_config.includes.push("LibGfx/RustFFI.h".to_string());
+
     // The effects whose descriptions and samples cross here are named by their identities.
     declare_animation_effect_id_of_animations_header(&mut computed_values_config);
     generate_ffi_header(
         computed_values_config,
         &[
-            libgfx_font_source,
             manifest_dir.join("src/css/computed_values.rs"),
             manifest_dir.join("src/css/property_metadata.rs"),
             manifest_dir.join("src/css/style_compute.rs"),
@@ -4042,10 +4035,7 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         "NodeFlag".to_string(),
         "NodeKind".to_string(),
     ];
-    tree_builder_config.export.exclude = vec![
-        "ladybird_layout_node_shell_destroy".to_string(),
-        "rust_calc_resolve".to_string(),
-    ];
+    tree_builder_config.export.exclude = vec!["ladybird_layout_node_shell_destroy".to_string()];
     // The groups of a style record are opaque to C++, which holds them by pointer.
     declare_style_record_groups_of_computed_values_header(&mut tree_builder_config);
     expose_css_pixel_types_as_web_types(&mut tree_builder_config);
@@ -4278,7 +4268,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
     let mut layout_config = base_config;
     layout_config.namespaces = Some(vec!["Web".to_string(), "Layout".to_string(), "RustFFI".to_string()]);
     layout_config.export.exclude = vec![
-        "rust_calc_resolve".to_string(),
         "rust_calc_root_from_calculated".to_string(),
         "rust_calc_external_resolutions".to_string(),
         "rust_calc_external_resolutions_release".to_string(),

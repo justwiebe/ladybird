@@ -32,6 +32,7 @@ add_library(ladybird_impl STATIC
     ContextMenus.cpp
     CrashReportReviewWidget.cpp
     DevToolsBanner.cpp
+    DisplaySourcePicker.cpp
     ElidedLabel.cpp
     EventLoopImplementationQt.cpp
     EventLoopImplementationQtEventTarget.cpp
@@ -111,7 +112,7 @@ if (TARGET Qt6::Positioning)
 endif()
 
 if (LINUX AND NOT ANDROID)
-    target_sources(ladybird_impl PRIVATE DefaultBrowserLinux.cpp ExternalURLActivationToken.cpp ExternalURLHandler.cpp X11Window.cpp X11Window.h)
+    target_sources(ladybird_impl PRIVATE DefaultBrowserLinux.cpp ExternalURLActivationToken.cpp ExternalURLHandler.cpp VerticalTextCursorLinux.cpp X11Window.cpp X11Window.h)
     target_link_libraries(ladybird_impl PRIVATE LibThreading Qt::DBus PkgConfig::GIO PkgConfig::XCB_ICCCM)
     if (WAYLAND_CLIENT_FOUND)
         target_sources(ladybird_impl PRIVATE WaylandWindow.cpp WaylandWindow.h)
@@ -192,6 +193,7 @@ if (APPLE)
         SpellCheckerMac.mm
         SystemAppearanceMac.mm
         TranslateIconMac.mm
+        VerticalTextCursorMac.mm
         WebContentViewAccessibility.mm
         WebContentViewMac.mm
     )
@@ -206,6 +208,7 @@ if (APPLE)
         SpellCheckerMac.mm
         TranslateIconMac.mm
         TranslatorMac.mm
+        VerticalTextCursorMac.mm
         WebContentViewAccessibility.mm
         PROPERTIES COMPILE_FLAGS "-fobjc-arc"
     )
@@ -309,8 +312,10 @@ if (HAS_DIRECTX)
 endif()
 
 if (WIN32)
-    target_sources(ladybird_impl PRIVATE CaptureAuthorizerWindows.cpp DefaultBrowserWindows.cpp SpellCheckerWindows.cpp TouchpadGesturesWindows.cpp)
+    target_sources(ladybird_impl PRIVATE CaptureAuthorizerWindows.cpp DefaultBrowserWindows.cpp DisplaySourcesWindows.cpp SpellCheckerWindows.cpp TouchpadGesturesWindows.cpp)
     target_link_libraries(ladybird_impl PRIVATE dwmapi runtimeobject shlwapi)
+else()
+    target_sources(ladybird_impl PRIVATE DisplaySources.cpp)
 endif()
 
 qt_add_executable(ladybird main.cpp ladybird.qrc)

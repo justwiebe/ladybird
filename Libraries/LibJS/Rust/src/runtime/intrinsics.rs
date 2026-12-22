@@ -956,7 +956,7 @@ impl Intrinsics {
         }
         let function = RawNativeFunction::create(
             vm,
-            raw_native!(array_species_create_abstract_operation),
+            ARRAY_SPECIES_CREATE_FUNCTION,
             2,
             &PropertyKey::from(Utf16FlyString::from_utf8("ArraySpeciesCreate")),
             Some(self.realm),
@@ -970,6 +970,10 @@ impl Intrinsics {
     }
 }
 
+/// The function behind `ArraySpeciesCreate()` in builtin files.
+pub(crate) static ARRAY_SPECIES_CREATE_FUNCTION: crate::layout_forward::RawNativeFunctionPointer =
+    raw_native!(array_species_create_abstract_operation);
+
 /// The largest array whose elements ArraySpeciesCreate() in builtin files makes room for up front.
 const MAX_RESERVED_SPECIES_CAPACITY: u32 = 1 << 16;
 
@@ -978,14 +982,19 @@ fn array_species_create_abstract_operation(vm: &Vm) -> ThrowCompletionOr<Value> 
     let original_array = vm.argument(0).as_object();
     let length = vm.argument(1).as_f64() as u64;
     let array = array_species_create(vm, &original_array, length)?;
-    // OPTIMIZATION: Array.prototype.map fills in the elements of the array it creates in order, so its storage gets
-    //               room for them up front, unless that is a lot of memory for an array that may be mostly holes.
+    reserve_species_array_elements(&array, length);
+    Ok(Value::from_object(array))
+}
+
+/// OPTIMIZATION: Array.prototype.map fills in the elements of the array it creates in order, so its storage gets room
+///               for them up front, unless that is a lot of memory for an array that may be mostly holes.
+#[inline]
+pub(crate) fn reserve_species_array_elements(array: &Object, length: u64) {
     if let Ok(capacity) = u32::try_from(length)
         && capacity <= MAX_RESERVED_SPECIES_CAPACITY
     {
         array.reserve_indexed_elements(capacity);
     }
-    Ok(Value::from_object(array))
 }
 
 impl Intrinsics {
@@ -1003,6 +1012,11 @@ impl Intrinsics {
             self.console_object.set(Some(ConsoleObject::create(vm, self.realm)));
         }
         self.console_object.get().expect("the console object was just created")
+    }
+
+    /// The default collator, if the realm has made it (see `default_collator()`).
+    pub fn made_default_collator(&self) -> Option<Gc<Collator>> {
+        self.default_collator.get()
     }
 
     pub fn default_collator(&self, vm: &Vm) -> ThrowCompletionOr<Gc<Collator>> {
@@ -1543,6 +1557,8 @@ impl Intrinsics {
     /// The shape of a RegExp object with %RegExp.prototype% and its "lastIndex" property, which is looked up the first
     /// time a regular expression literal is evaluated. It is the shape the transitions of a RegExp object that the
     /// RegExp constructor creates end up at, so the objects of both share it.
+    // NB: Inlined into RegExpBuiltinExec, which asks on every call.
+    #[inline]
     pub fn new_regexp_object_shape(&self, vm: &Vm) -> Gc<Shape> {
         if let Some(shape) = self.new_regexp_object_shape.get() {
             return shape;
@@ -1553,6 +1569,12 @@ impl Intrinsics {
             .create_put_transition(vm, &NAMES.lastIndex, PropertyAttributes::new(Attribute::WRITABLE));
         self.new_regexp_object_shape.set(Some(shape));
         shape
+    }
+
+    /// The shape of new_regexp_object_shape(), if it has been made.
+    #[inline(always)]
+    pub fn new_regexp_object_shape_if_made(&self) -> Option<Gc<Shape>> {
+        self.new_regexp_object_shape.get()
     }
 
     pub fn new_promise_shape(&self, vm: &Vm) -> Gc<Shape> {
@@ -1569,6 +1591,11 @@ impl Intrinsics {
     /// The shape of a new array with %Array.prototype%, once CreateIntrinsics has created it.
     pub fn new_array_shape_if_created(&self) -> Option<Gc<Shape>> {
         self.new_array_shape.get()
+    }
+
+    /// %Boolean.prototype%, once something has asked for it (see `boolean_prototype()`).
+    pub fn boolean_prototype_if_created(&self) -> Option<Gc<Object>> {
+        self.boolean_prototype.get()
     }
 
     /// The shape of a bound function that Function.prototype.bind creates for a target with %Function.prototype% as
@@ -1594,6 +1621,14 @@ impl Intrinsics {
 
     pub(super) fn accessor_property_descriptor_shape(&self, vm: &Vm) -> Gc<Shape> {
         self.property_descriptor_shape(vm, &self.accessor_property_descriptor_shape, &NAMES.get, &NAMES.set)
+    }
+
+    pub(super) fn data_property_descriptor_shape_if_made(&self) -> Option<Gc<Shape>> {
+        self.data_property_descriptor_shape.get()
+    }
+
+    pub(super) fn accessor_property_descriptor_shape_if_made(&self) -> Option<Gc<Shape>> {
+        self.accessor_property_descriptor_shape.get()
     }
 
     /// The shape the four CreateDataProperty calls in FromPropertyDescriptor reach for a complete descriptor.

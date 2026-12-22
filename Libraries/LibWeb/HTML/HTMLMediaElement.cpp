@@ -13,6 +13,7 @@
 #include <AK/SaturatingMath.h>
 #include <LibCore/Timer.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
+#include <LibFetch/HTML/PotentialCORSRequest.h>
 #include <LibGC/Heap.h>
 #include <LibGC/RootVector.h>
 #include <LibURL/Parser.h>
@@ -41,7 +42,6 @@
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/MediaError.h>
 #include <LibWeb/HTML/MediaStreamPlayback.h>
-#include <LibWeb/HTML/PotentialCORSRequest.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/TextTrack.h>
@@ -1305,6 +1305,13 @@ bool HTMLMediaElement::fetch_source_candidate()
             DOM::RustFFI::rust_html_media_source_candidate_failed(&*weak_self, selection);
     }));
     return true;
+}
+
+Optional<URL::URL const&> HTMLMediaElement::fetched_url() const
+{
+    if (!m_remote_fetch_data)
+        return {};
+    return m_remote_fetch_data->url_record;
 }
 
 // https://html.spec.whatwg.org/multipage/media.html#concept-media-load-resource
@@ -2794,16 +2801,6 @@ void HTMLMediaElement::update_audio_play_state()
 void HTMLMediaElement::set_show_poster(bool show_poster)
 {
     DOM::RustFFI::rust_html_media_set_show_poster(this, show_poster);
-}
-
-void HTMLMediaElement::set_paused(bool paused)
-{
-    DOM::RustFFI::rust_html_media_set_paused(this, paused);
-}
-
-void HTMLMediaElement::set_seeking(bool seeking)
-{
-    DOM::RustFFI::rust_html_media_set_seeking(this, seeking);
 }
 
 bool HTMLMediaElement::stalled() const

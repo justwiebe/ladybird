@@ -39,16 +39,27 @@ class RTCRtpTransceiver;
 class RTCSctpTransport;
 class RTCSessionDescription;
 
-using Bindings::RTCAnswerOptions;
 using Bindings::RTCConfiguration;
-using Bindings::RTCDataChannelInit;
 using Bindings::RTCIceCandidateInit;
 using Bindings::RTCIceServer;
 using Bindings::RTCLocalSessionDescriptionInit;
 using Bindings::RTCOfferAnswerOptions;
 using Bindings::RTCOfferOptions;
-using Bindings::RTCRtpTransceiverInit;
 using Bindings::RTCSessionDescriptionInit;
+
+struct RTCDataChannelInit {
+    bool ordered { true };
+    Optional<u16> max_packet_life_time;
+    Optional<u16> max_retransmits;
+    Utf16String protocol;
+    bool negotiated { false };
+    Optional<u16> id;
+};
+
+struct RTCRtpTransceiverInit {
+    Bindings::RTCRtpTransceiverDirection direction;
+    GC::RootVector<GC::Ref<MediaCapture::MediaStream>> streams;
+};
 
 class RTCPeerConnection final : public DOM::EventTarget {
     WEB_WRAPPABLE(RTCPeerConnection, DOM::EventTarget);
@@ -77,7 +88,7 @@ public:
     WebIDL::ExceptionOr<void> set_configuration(RTCConfiguration const&);
     void restart_ice();
     bool m_restart_ice { false };
-    GC::Ref<WebIDL::Promise> create_answer(RTCAnswerOptions const&);
+    GC::Ref<WebIDL::Promise> create_answer();
     GC::Ref<WebIDL::Promise> create_an_answer();
     GC::Ref<WebIDL::Promise> set_local_description(RTCLocalSessionDescriptionInit const&);
     GC::Ref<WebIDL::Promise> set_remote_description(RTCSessionDescriptionInit const&);
@@ -97,9 +108,8 @@ public:
     GC::RootVector<GC::Ref<RTCRtpReceiver>> get_receivers() const;
     GC::RootVector<GC::Ref<RTCRtpTransceiver>> get_transceivers() const { return collect_transceivers(); }
 
-    WebIDL::ExceptionOr<GC::Ref<RTCRtpSender>> add_track(GC::Ref<MediaCapture::MediaStreamTrack>, GC::Ref<MediaCapture::MediaStream>);
     WebIDL::ExceptionOr<GC::Ref<RTCRtpSender>> add_track(GC::Ref<MediaCapture::MediaStreamTrack>, GC::RootVector<GC::Ref<MediaCapture::MediaStream>> const&);
-    WebIDL::ExceptionOr<GC::Ref<RTCRtpTransceiver>> add_transceiver(Variant<GC::Ref<MediaCapture::MediaStreamTrack>, Utf16String> const& track_or_kind, RTCRtpTransceiverInit const& = {});
+    WebIDL::ExceptionOr<GC::Ref<RTCRtpTransceiver>> add_transceiver(Variant<GC::Ref<MediaCapture::MediaStreamTrack>, Utf16String> const& track_or_kind, RTCRtpTransceiverInit const&);
     GC::Ptr<RTCSctpTransport> sctp() const { return m_sctp; }
     WebIDL::ExceptionOr<GC::Ref<RTCDataChannel>> create_data_channel(Utf16String const& label, RTCDataChannelInit const&);
 
@@ -147,7 +157,7 @@ private:
     GC::Ref<WebIDL::Promise> chain_operation(GC::Ref<WebIDL::ReactionSteps>);
     GC::Ptr<WebIDL::Promise> m_last_operation;
     GC::Ref<WebIDL::Promise> create_offer_impl(RTCOfferOptions const&);
-    GC::Ref<WebIDL::Promise> create_answer_impl(RTCAnswerOptions const&);
+    GC::Ref<WebIDL::Promise> create_answer_impl();
     GC::Ref<WebIDL::Promise> set_local_description_impl(RTCLocalSessionDescriptionInit const&);
     GC::Ref<WebIDL::Promise> set_remote_description_impl(RTCSessionDescriptionInit const&);
     GC::Ref<WebIDL::Promise> add_ice_candidate_impl(RTCIceCandidateInit const&);
@@ -269,19 +279,19 @@ private:
     struct OutgoingAudioPipeline {
         AK_ALLOC_WITH_KMALLOC;
 
-        GC::Ptr<MediaCapture::MediaStreamTrack> track;
+        explicit OutgoingAudioPipeline(NonnullRefPtr<OutgoingAudioSender>);
+        ~OutgoingAudioPipeline();
+
+        NonnullRefPtr<OutgoingAudioSender> sender;
         OwnPtr<MediaCapture::AudioTrackSource::Subscription> subscription;
         OwnPtr<MediaClient::RemoteAudioEncoder> encoder;
-        Optional<u64> timestamp_origin;
-        u16 next_sequence_number { 0 };
-        Optional<u32> last_sent_rtp_timestamp;
     };
     HashMap<u64, NonnullOwnPtr<OutgoingAudioPipeline>> m_outgoing_audio_pipelines;
     HashTable<u64> m_requested_senders;
     HashTable<u64> m_ready_senders;
     void start_outgoing_audio_for_sender(GC::Ref<RTCRtpSender>);
-    void route_outgoing_audio(u64 sender_id, u64 first_sample_index, ByteBuffer);
-    void on_outgoing_encrypted_frame(u64 sender_id, EncodedFrame);
+    void update_route_of_outgoing_audio(RTCRtpSender&);
+    void on_outgoing_encrypted_video_frame(u64 sender_id, EncodedFrame);
 
     // The codec that each video sender was told to send in, and the payload type it goes out under.
     struct SentVideoCodec {

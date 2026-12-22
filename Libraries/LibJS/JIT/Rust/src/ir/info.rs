@@ -163,10 +163,11 @@ impl Inputs {
                 let Some(call) = intrinsic.helper_call() else {
                     return Ok(None);
                 };
-                if call.arguments.len() + 1 != count {
-                    return Err(call.arguments.len() + 1);
+                match call.values_input() {
+                    Some(first) if count < first => return Err(first),
+                    None if call.arguments.len() + 1 != count => return Err(call.arguments.len() + 1),
+                    _ => true,
                 }
-                true
             }
             Inputs::Unchecked => false,
         };
@@ -186,7 +187,11 @@ impl Inputs {
                 let call = intrinsic.helper_call().expect("the intrinsic has a helper call");
                 match index {
                     0 => call.receiver.repr(),
-                    _ => call.arguments[index - 1].repr(),
+                    // NB: Inputs past the operands are those of a last `HelperOperand::Values`.
+                    _ => call
+                        .arguments
+                        .get(index - 1)
+                        .map_or(Repr::Tagged, |operand| operand.repr()),
                 }
             }
             Inputs::Unchecked => unreachable!("unchecked inputs have no representations"),
@@ -327,12 +332,16 @@ impl Op<'_> {
             Op::ToBoolean => OpInfo::pure(I::TAGGED).with_properties(P::CALL),
             Op::PrimitiveToString => OpInfo::pure(I::TAGGED).with_properties(P::ALLOCATING_CALL),
             Op::CallIntrinsic { intrinsic } => OpInfo::helper_call(*intrinsic),
+            // NB: The helper asks whether @@species is unchanged. The first
+            //     time a realm finds out, it makes the shape of %Array% a
+            //     prototype shape to watch it, which may invalidate code.
             Op::CallArraySplice => OpInfo::pure(I::AtLeast(&[Repr::Tagged, Repr::Int32, Repr::Int32], Repr::Tagged))
                 .with_properties(P {
                     is_call: true,
                     allocates: true,
                     reads: Locations::NAMED.union(Locations::ELEMENTS_AND_COUNTS),
-                    writes: Locations::ELEMENTS_AND_COUNTS,
+                    writes: Locations::ELEMENTS_AND_COUNTS.union(Locations::SHAPES),
+                    runs_code: true,
                     ..P::PURE
                 }),
             Op::ToObject => OpInfo::pure(I::TAGGED_2).with_properties(P::ALLOCATING_CALL),
@@ -390,6 +399,11 @@ impl Op<'_> {
             Op::LoadTypedArrayLength | Op::LoadTypedArrayDataOffset => {
                 OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::TYPED_ARRAY_STORAGE))
             }
+            Op::LoadAtomicTypedArrayLength | Op::LoadAtomicTypedArrayDataOffset => {
+                OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::TYPED_ARRAY_STORAGE))
+            }
+            // NB: The kind of a typed array never changes.
+            Op::LoadTypedArrayKind => OpInfo::pure(I::POINTER),
             Op::TypedArrayDataAddress => OpInfo::pure(I::POINTER),
             Op::CheckTypedArrayStorage => OpInfo::check(ExitKind::OutOfBounds, I::POINTER),
             Op::CheckBounds => OpInfo::check(ExitKind::OutOfBounds, I::INT32_2),
@@ -428,6 +442,21 @@ impl Op<'_> {
                 };
                 OpInfo::pure(inputs).with_properties(P::writing(Locations::ELEMENTS))
             }
+            Op::AtomicsAccess { op, .. } => {
+                let inputs = match op.operand_count() {
+                    0 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]),
+                    1 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Pointer]),
+                    _ => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Int32, Repr::Pointer]),
+                };
+                OpInfo::pure(inputs).with_properties(P {
+                    reads: Locations::ELEMENTS,
+                    writes: Locations::SYNCHRONIZED,
+                    ..P::PURE
+                })
+            }
+            // NB: Atomics.pause() is no synchronization point: the memory model
+            //     gives it no events, so it writes no more than `HOST_TIME`.
+            Op::SpinLoopHint => OpInfo::pure(I::NONE).with_properties(P::writing(Locations::HOST_TIME)),
             Op::CheckNotHole => OpInfo::check(ExitKind::OutOfBounds, I::TAGGED),
             Op::CheckInitialized => OpInfo::check(ExitKind::Uninitialized, I::TAGGED),
             Op::CellAddress => OpInfo::pure(I::TAGGED),
@@ -747,6 +776,7 @@ impl Op<'_> {
                 kind: ElementsKind::TypedArray(_),
             } | Op::LoadDataViewValue { .. }
                 | Op::StoreDataViewValue { .. }
+                | Op::AtomicsAccess { .. }
         )
     }
 }
@@ -770,11 +800,13 @@ impl BranchCondition {
             BranchCondition::IndexInBounds | BranchCondition::Int32(_) => &[Repr::Int32, Repr::Int32],
             BranchCondition::MagicalLength
             | BranchCondition::Extensible
+            | BranchCondition::OrdinaryIsExtensible
             | BranchCondition::HtmlDdaObject
             | BranchCondition::HoleFillableArray
             | BranchCondition::ArrayIterator
             | BranchCondition::ProxyObject
             | BranchCondition::DataView
+            | BranchCondition::TypedArray
             | BranchCondition::PlainArrayPrototypeChain
             | BranchCondition::ArrayWithRealmArrayPrototypeAndNoNamedProperties
             | BranchCondition::HoldsValidWatchpointSet

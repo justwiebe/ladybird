@@ -1023,7 +1023,7 @@ fn stamp_nested_list_marker_row(
     slot
 }
 
-/// The row an image of a pseudo-element's generated content is built in, an inline box that takes the style of
+/// The row an image of a pseudo-element's generated content is built in, an inline box that inherits the style of
 /// `style_box`, the pseudo-element's box or the marker it nests.
 fn create_generated_image(
     host: &mut TreeBuilderHost<'_>,
@@ -1035,20 +1035,23 @@ fn create_generated_image(
     // https://drafts.csswg.org/css-content-3/#content-property
     // For <image>, this is an inline anonymous replaced element.
     let style_box_record = host.arena().node_style_record(style_box);
-    let derived = host.arena_mut().derive_style_record_with_display(
+    let derived = host.arena_mut().derive_anonymous_style_record(
         style_box_record,
-        FfiDisplay::outside_and_inside(
-            crate::css::css_enums::display_outside::INLINE,
-            crate::css::css_enums::display_inside::FLOW,
-            false,
-        ),
+        AnonymousStyleKind::GeneratedImage,
+        AnonymousStyleOverrides::default(),
     );
     let slot = host.arena.allocate_unbound();
     host.arena_mut().stamp_anonymous_box(slot, NodeKind::ImageBox, derived);
     host.arena_mut()
         .set_node_generated_for(slot, generated_for_of(pseudo_element), Some(generator));
-    host.arena_mut()
-        .owe_image_resources(slot, OwedImageResources::GeneratedImage { generator, image });
+    host.arena_mut().owe_image_resources(
+        slot,
+        OwedImageResources::GeneratedImage {
+            generator,
+            style_box,
+            image,
+        },
+    );
     slot
 }
 
@@ -1085,18 +1088,28 @@ pub struct CodePointCategoryFacts {
 }
 
 unsafe extern "C" {
-    safe fn unicode_layout_general_category(code_point: u32) -> u8;
+    pub(crate) safe fn unicode_layout_general_category(code_point: u32) -> u8;
 }
 
 // NB: The values of ICU's UCharCategory, which LibUnicode hands back.
-mod general_category {
+pub(crate) mod general_category {
+    pub const UNASSIGNED: u8 = 0;
     pub const UPPERCASE_LETTER: u8 = 1;
     pub const OTHER_LETTER: u8 = 5;
+    pub const NON_SPACING_MARK: u8 = 6;
+    pub const ENCLOSING_MARK: u8 = 7;
+    pub const COMBINING_SPACING_MARK: u8 = 8;
     pub const DECIMAL_DIGIT_NUMBER: u8 = 9;
     pub const OTHER_NUMBER: u8 = 11;
     pub const SPACE_SEPARATOR: u8 = 12;
+    pub const LINE_SEPARATOR: u8 = 13;
+    pub const PARAGRAPH_SEPARATOR: u8 = 14;
+    pub const CONTROL: u8 = 15;
+    pub const FORMAT: u8 = 16;
     pub const DASH_PUNCTUATION: u8 = 19;
     pub const START_PUNCTUATION: u8 = 20;
+    pub const END_PUNCTUATION: u8 = 21;
+    pub const CONNECTOR_PUNCTUATION: u8 = 22;
     pub const OTHER_PUNCTUATION: u8 = 23;
     pub const MATH_SYMBOL: u8 = 24;
     pub const OTHER_SYMBOL: u8 = 27;

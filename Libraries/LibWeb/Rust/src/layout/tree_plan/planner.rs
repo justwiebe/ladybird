@@ -2707,12 +2707,12 @@ impl<'a> Planner<'a> {
             if svg_attributes.is_graphics_element {
                 // NB: The box of an SVG resource a graphics element references is built again with the element's list.
                 let in_unit_list = std::mem::take(&mut self.in_unit_list);
-                self.plan_svg_resources(element, node, *svg_attributes);
+                self.plan_svg_resources(element, node, svg_attributes.style_references());
                 self.in_unit_list = in_unit_list;
             } else if type_facts & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
                 && let Some(clip_path) = self
                     .arena
-                    .element_by_svg_reference(element, svg_attributes.clip_path_reference_atom)
+                    .element_by_svg_reference(element, svg_attributes.style_references().clip_path_reference_atom)
                     .filter(|&resolved| {
                         self.engine.element_adjustment_facts(resolved)
                             & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT
@@ -2768,7 +2768,7 @@ impl<'a> Planner<'a> {
             self.wrap_button_contents_if_needed(node);
         }
         if may_reference_resource && plans_svg_resources {
-            let references = self.arena.style_node_svg_attribute_facts(element);
+            let references = self.arena.style_node_svg_attribute_facts(element).style_references();
             let mask = references.mask_reference_atom;
             let clip = references.clip_path_reference_atom;
             if mask != 0 {
@@ -2955,7 +2955,7 @@ impl<'a> Planner<'a> {
         &mut self,
         referrer: StyleNodeID,
         node: NodeSlotId,
-        svg_attributes: crate::layout::svg_formatting_context::SvgAttributeFacts,
+        references: &crate::layout::svg_formatting_context::SvgStyleReferences,
     ) {
         let reference = |atom, required_fact: u32| {
             self.arena
@@ -2964,21 +2964,21 @@ impl<'a> Planner<'a> {
         };
         let masks = [
             reference(
-                svg_attributes.mask_reference_atom,
+                references.mask_reference_atom,
                 element_adjustment_fact::IS_SVG_MASK_ELEMENT,
             ),
             reference(
-                svg_attributes.clip_path_reference_atom,
+                references.clip_path_reference_atom,
                 element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT,
             ),
         ];
         let patterns = [
             reference(
-                svg_attributes.fill_reference_atom,
+                references.fill_reference_atom,
                 element_adjustment_fact::IS_SVG_PATTERN_ELEMENT,
             ),
             reference(
-                svg_attributes.stroke_reference_atom,
+                references.stroke_reference_atom,
                 element_adjustment_fact::IS_SVG_PATTERN_ELEMENT,
             ),
         ];
@@ -2988,9 +2988,9 @@ impl<'a> Planner<'a> {
         // NB: Only an outermost svg element publishes the masks of more than one mask layer.
         self.plan_css_box_mask_layer_resources(referrer, node);
         let marker_fragments = [
-            svg_attributes.marker_start_reference_atom,
-            svg_attributes.marker_mid_reference_atom,
-            svg_attributes.marker_end_reference_atom,
+            references.marker_start_reference_atom,
+            references.marker_mid_reference_atom,
+            references.marker_end_reference_atom,
         ];
         for (index, &fragment) in marker_fragments.iter().enumerate() {
             // NB: Marker positions that reference the same fragment share one resource box.
@@ -3327,7 +3327,7 @@ impl<'a> Planner<'a> {
             && box_facts & (box_fact::TABLE_INSIDE | box_fact::TABLE_NON_ROOT) == 0
             && style_view.is_some_and(|style| crate::painting::style_queries::clip_path_is_url(style.mask()))
         {
-            let references = self.arena.style_node_svg_attribute_facts(element);
+            let references = self.arena.style_node_svg_attribute_facts(element).style_references();
             let atom = if generated_for == GENERATED_FOR_BEFORE {
                 references.before_clip_path_reference_atom
             } else {
@@ -3364,6 +3364,7 @@ impl<'a> Planner<'a> {
         let tree_scope = engine.counter_style_tree_scope(element);
         let display = view.display();
         let keeps_empty_text = display.is_inline_outside() && display.is_flow_inside();
+        let combines_text_upright = view.combines_text_upright();
 
         if shape.kind == NodeKind::ListItemBox {
             self.plan_nested_list_marker(element, generated_for, node, view, counters, tree_scope);
@@ -3394,8 +3395,13 @@ impl<'a> Planner<'a> {
                 }
                 MarkerContent::String(string) => {
                     if keeps_empty_text || !string.is_empty() {
-                        let row = self.push_generated_text_row(element, generated_for);
-                        self.place(node, row, true, ChildPosition::Append);
+                        let row = self.place_generated_text(
+                            element,
+                            generated_for,
+                            node,
+                            combines_text_upright && !string.is_empty(),
+                            &mut None,
+                        );
                         self.content.texts.push((row, string.to_vec()));
                     }
                     None
@@ -3404,8 +3410,7 @@ impl<'a> Planner<'a> {
                     if shows_counter_value {
                         self.report_list_item_counter_rendering(element);
                     }
-                    let row = self.push_generated_text_row(element, generated_for);
-                    self.place(node, row, true, ChildPosition::Append);
+                    let row = self.place_generated_text(element, generated_for, node, combines_text_upright, &mut None);
                     Some(self.push_pending_content(PendingContent {
                         owner,
                         kind: PendingKind::MarkerCounter(counter_style),
@@ -3435,6 +3440,7 @@ impl<'a> Planner<'a> {
             generates_content && resolved.is_list && shape.decision != PseudoElementDecision::ContentReplacement;
         let flags_before_items = self.tree.node(node).flags();
         let mut rows = Vec::new();
+        let mut composition = None;
         let mut is_pending = matches!(resolved.accessible_text, AccessibleText::Pending);
         for item in &resolved.items {
             if !decision_makes_items {
@@ -3446,24 +3452,30 @@ impl<'a> Planner<'a> {
                         rows.push(NodeSlotId::INVALID);
                         continue;
                     }
-                    let row = self.push_generated_text_row(element, generated_for);
-                    self.place(node, row, true, ChildPosition::Append);
+                    let row = self.place_generated_text(
+                        element,
+                        generated_for,
+                        node,
+                        combines_text_upright && !text.is_empty(),
+                        &mut composition,
+                    );
                     self.content.texts.push((row, text.clone()));
                     row
                 }
                 ContentItem::Text { text: None, .. } => {
                     is_pending = true;
-                    let row = self.push_generated_text_row(element, generated_for);
-                    self.place(node, row, true, ChildPosition::Append);
-                    row
+                    self.place_generated_text(element, generated_for, node, combines_text_upright, &mut composition)
                 }
-                ContentItem::Image(content_index) => self.place_generated_image(
-                    element,
-                    generated_for,
-                    node,
-                    node,
-                    super::GeneratedImage::Content(*content_index as u32),
-                ),
+                ContentItem::Image(content_index) => {
+                    composition = None;
+                    self.place_generated_image(
+                        element,
+                        generated_for,
+                        node,
+                        node,
+                        super::GeneratedImage::Content(*content_index as u32),
+                    )
+                }
             };
             rows.push(row);
         }
@@ -3564,7 +3576,14 @@ impl<'a> Planner<'a> {
             }
             MarkerContent::String(string) => {
                 let row = self.push_generated_text_row(element, generated_for);
-                self.tree.attach(marker, row, NodeSlotId::INVALID);
+                let holder = if marker_style.combines_text_upright() && !string.is_empty() {
+                    let composition = self.push_generated_text_combine(element, marker);
+                    self.tree.attach(marker, composition, NodeSlotId::INVALID);
+                    composition
+                } else {
+                    marker
+                };
+                self.tree.attach(holder, row, NodeSlotId::INVALID);
                 self.content.texts.push((row, string.to_vec()));
                 row
             }
@@ -3577,7 +3596,14 @@ impl<'a> Planner<'a> {
                     self.report_list_item_counter_rendering(element);
                 }
                 let row = self.push_generated_text_row(element, generated_for);
-                self.tree.attach(marker, row, NodeSlotId::INVALID);
+                let holder = if marker_style.combines_text_upright() {
+                    let composition = self.push_generated_text_combine(element, marker);
+                    self.tree.attach(marker, composition, NodeSlotId::INVALID);
+                    composition
+                } else {
+                    marker
+                };
+                self.tree.attach(holder, row, NodeSlotId::INVALID);
                 self.push_pending_content(PendingContent {
                     owner: CounterOwner { element, generated_for },
                     kind: PendingKind::MarkerCounter(counter_style),
@@ -3592,7 +3618,7 @@ impl<'a> Planner<'a> {
                 row
             }
         };
-        debug_assert_eq!(self.tree.node(item).parent(), marker);
+        debug_assert!(!self.tree.node(item).parent().is_invalid());
         self.tree.set_flag(marker, NodeFlag::ChildrenAreInline, true);
     }
 
@@ -3616,6 +3642,51 @@ impl<'a> Planner<'a> {
             ..Default::default()
         });
         self.content.text_rows.push(row);
+        row
+    }
+
+    /// Makes the row of a composition that generated text of a pseudo-element of `element` is set in, which takes its
+    /// style from that of `style_parent`.
+    fn push_generated_text_combine(&mut self, element: StyleNodeID, style_parent: NodeSlotId) -> NodeSlotId {
+        let kind = super::TextWrapperKind::TextCombine;
+        let node_kind = kind.node_kind();
+        let composition = self.tree.push(PlanNode::new(
+            node_kind,
+            node_facts::construction_flags(node_kind, true, 0) | NodeFlag::ChildrenAreInline as u32,
+            kind.box_facts(),
+        ));
+        self.commit_one_by_one(
+            composition,
+            OneByOneRowSource::GeneratedTextCombine {
+                generator: element,
+                style_parent,
+            },
+        );
+        composition
+    }
+
+    /// Makes the row of a text of generated content and places it in `node`, a pseudo-element's box. Consecutive
+    /// texts that are combined upright share the box in `composition`.
+    fn place_generated_text(
+        &mut self,
+        element: StyleNodeID,
+        generated_for: u8,
+        node: NodeSlotId,
+        combines_text_upright: bool,
+        composition: &mut Option<NodeSlotId>,
+    ) -> NodeSlotId {
+        let row = self.push_generated_text_row(element, generated_for);
+        // NB: An empty text makes no composition, but stays in one that texts before it made.
+        if !combines_text_upright && composition.is_none() {
+            self.place(node, row, true, ChildPosition::Append);
+            return row;
+        }
+        let holder = *composition.get_or_insert_with(|| {
+            let holder = self.push_generated_text_combine(element, node);
+            self.place(node, holder, true, ChildPosition::Append);
+            holder
+        });
+        self.tree.attach(holder, row, NodeSlotId::INVALID);
         row
     }
 
@@ -3858,7 +3929,16 @@ impl<'a> Planner<'a> {
             text_is_ascii_whitespace,
             facts.parent_collapses_whitespace,
         );
-        if self.in_unit_list && self.plan_kept_text(text, needs_style_wrapper) {
+        // NB: SVG lays out its text by itself, without compositions.
+        let combines_text_upright = facts.parent_combines_text_upright
+            && (needs_style_wrapper || !facts.parent_display_is_contents)
+            && !self.tree.node(parent).is_svg_content();
+        let wrapper_kind = if combines_text_upright {
+            Some(super::TextWrapperKind::TextCombine)
+        } else {
+            needs_style_wrapper.then_some(super::TextWrapperKind::DisplayContents)
+        };
+        if self.in_unit_list && self.plan_kept_text(text, wrapper_kind) {
             return;
         }
         let mut flags = node_facts::construction_flags(NodeKind::TextNode, false, text_flags.construction_facts());
@@ -3888,24 +3968,21 @@ impl<'a> Planner<'a> {
                     ..Default::default()
                 }
             });
-        if needs_style_wrapper {
+        if let Some(kind) = wrapper_kind {
             // NB: The children of the wrapper are derived as the commit attaches them, as the wrapper's style is.
+            let node_kind = kind.node_kind();
             let wrapper = self.tree.push(PlanNode::new(
-                NodeKind::InlineNode,
-                node_facts::construction_flags(NodeKind::InlineNode, true, 0) | NodeFlag::ChildrenAreInline as u32,
-                box_facts_of_display(FfiDisplay::outside_and_inside(
-                    crate::css::css_enums::display_outside::INLINE,
-                    crate::css::css_enums::display_inside::FLOW,
-                    false,
-                )) | box_fact::HAS_STYLE
-                    | box_fact::OWN_CHILDREN_DERIVED_ON_COMMIT,
+                node_kind,
+                node_facts::construction_flags(node_kind, true, 0) | NodeFlag::ChildrenAreInline as u32,
+                kind.box_facts(),
             ));
             self.place(parent, wrapper, true, ChildPosition::Append);
             self.commit_one_by_one(
                 wrapper,
-                OneByOneRowSource::DisplayContentsTextWrapper {
+                OneByOneRowSource::TextWrapper {
                     text,
                     record: facts.style_record,
+                    kind,
                 },
             );
             self.tree.attach(wrapper, text_node, NodeSlotId::INVALID);
@@ -3918,7 +3995,7 @@ impl<'a> Planner<'a> {
     /// Plans `text`, an entry of the child list the walk plans again that renders, as the box it has, if the walk can keep
     /// it (see [`Self::keepable_row`]), and answers whether it did. A text whose box a `::first-letter` or a writing
     /// suggestion split is built again, which splits it again.
-    fn plan_kept_text(&mut self, text: StyleNodeID, needs_style_wrapper: bool) -> bool {
+    fn plan_kept_text(&mut self, text: StyleNodeID, wrapper_kind: Option<super::TextWrapperKind>) -> bool {
         let Some((row, entry_top)) = self.keepable_row(text) else {
             return false;
         };
@@ -3926,25 +4003,19 @@ impl<'a> Planner<'a> {
         if arena.text_has_source_range(row) || arena.data(row).kind.get() != NodeKind::TextNode {
             return false;
         }
-        let has_style_wrapper = entry_top != row;
-        if has_style_wrapper != needs_style_wrapper {
+        let kept_wrapper_kind = (entry_top != row).then(|| arena.text_wrapper_kind(entry_top)).flatten();
+        if kept_wrapper_kind != wrapper_kind {
+            // NB: A restyle of the parent that starts or stops combining its text doesn't mark the text.
+            let combining_changed =
+                [kept_wrapper_kind, wrapper_kind].contains(&Some(super::TextWrapperKind::TextCombine));
             assert!(
-                !self.unit.is_some_and(|unit| unit.verifies_kept_boxes),
+                combining_changed || !self.unit.is_some_and(|unit| unit.verifies_kept_boxes),
                 "the kept layout box of {text:?} is not in the style wrapper a fresh build makes"
             );
             return false;
         }
         let top = arena.data(entry_top);
-        let facts = if has_style_wrapper {
-            box_facts_of_display(FfiDisplay::outside_and_inside(
-                crate::css::css_enums::display_outside::INLINE,
-                crate::css::css_enums::display_inside::FLOW,
-                false,
-            )) | box_fact::HAS_STYLE
-                | box_fact::OWN_CHILDREN_DERIVED_ON_COMMIT
-        } else {
-            box_fact::INLINE_OUTSIDE
-        };
+        let facts = wrapper_kind.map_or(box_fact::INLINE_OUTSIDE, super::TextWrapperKind::box_facts);
         let node = PlanNode {
             style: top.style.get(),
             ..PlanNode::new(top.kind.get(), top.flags.get(), facts)
