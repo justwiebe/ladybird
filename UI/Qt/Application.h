@@ -74,6 +74,8 @@ class Application final
     friend class RemoteDownloads;
     friend class RemoteView;
     friend class HubConnection;
+    // Elytra:
+    friend void open_elytra_settings_section(StringView);
 
 public:
     AK_ALLOC_WITH_KMALLOC;

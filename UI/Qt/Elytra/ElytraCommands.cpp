@@ -11,6 +11,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraCommands.h>
+#include <UI/Qt/Elytra/ElytraSettingsCommands.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/StringUtils.h>
@@ -52,11 +53,27 @@ static Vector<String> keywords(ReadonlySpan<StringView> words)
     return result;
 }
 
+static StringView bookmarks_bar_state()
+{
+    switch (Application::settings().appearance().show_bookmarks_bar) {
+    case WebView::ShowBookmarksBar::Always:
+        return "On"sv;
+    case WebView::ShowBookmarksBar::Never:
+        return "Off"sv;
+    case WebView::ShowBookmarksBar::OnHover:
+        return "On Hover"sv;
+    case WebView::ShowBookmarksBar::OnNewTabPage:
+        return "On New Tab Page"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
 // Some of the actions are the Elytra layout's commands, under names of their own.
 struct ActionCommand {
     StringView id;
     StringView title;
     Vector<StringView> keywords;
+    StringView state {};
 };
 
 static Optional<ActionCommand> elytra_command_for_action(QString const& title)
@@ -67,6 +84,8 @@ static Optional<ActionCommand> elytra_command_for_action(QString const& title)
         return ActionCommand { "toggle-sidebar"sv, "Toggle Sidebar"sv, { "show"sv, "hide"sv, "sidebar"sv } };
     if (title == "Pin Tab" || title == "Unpin Tab")
         return ActionCommand { "pin-tab"sv, {}, { "pin"sv, "unpin"sv } };
+    if (title == "Show Bookmarks Bar")
+        return ActionCommand { "toggle-bookmarks-bar"sv, {}, { "bookmarks"sv, "bar"sv, "setting"sv }, bookmarks_bar_state() };
     return {};
 }
 
@@ -91,6 +110,8 @@ static void add_action_commands(WebView::ElytraCommandRegistry& registry, QList<
                 if (action)
                     action->trigger(); },
         };
+        if (elytra_command.has_value())
+            command.state = MUST(String::from_utf8(elytra_command->state));
         registry.add(move(command));
     }
 }
@@ -165,6 +186,8 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
             if (window_pointer)
                 window_pointer->elytra_spaces().create_space_with_dialog(); },
     });
+
+    add_elytra_settings_commands(registry, window);
 
     if (!window.elytra_spaces().is_active())
         return;

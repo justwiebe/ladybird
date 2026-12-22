@@ -499,6 +499,13 @@ static bool is_same_result(WebView::ElytraCommandBarResult const& a, WebView::El
     return a.kind == b.kind && a.tab_id == b.tab_id && a.command_id == b.command_id && a.text_to_load == b.text_to_load;
 }
 
+static QString hint_of_command(WebView::ElytraCommandBarResult const& result)
+{
+    if (result.state.is_empty() || result.shortcut.is_empty())
+        return qstring_from_ak_string(result.state.is_empty() ? result.shortcut : result.state);
+    return qformatted("{} · {}", result.state, result.shortcut);
+}
+
 void ElytraCommandBar::update_results(bool keep_selection)
 {
     Optional<WebView::ElytraCommandBarResult> previously_selected;
@@ -544,7 +551,7 @@ void ElytraCommandBar::update_results(bool keep_selection)
             if (result.space_name.has_value())
                 row.trailing = row.trailing.isEmpty() ? qstring_from_ak_string(*result.space_name) : row.trailing + " · " + qstring_from_ak_string(*result.space_name);
         } else if (row.is_command) {
-            row.trailing = qstring_from_ak_string(result.shortcut);
+            row.trailing = hint_of_command(result);
         } else {
             if (result.favicon_png.has_value() && !result.favicon_png->is_empty())
                 row.icon = favicon_from_png(result.favicon_png->bytes(), ROW_ICON_SIZE);
@@ -625,8 +632,8 @@ void ElytraCommandBar::update_accessible_description()
     auto description = qstring_from_ak_string(result.title);
     if (result.switches_to_tab())
         description = qformatted("{}, Switch to Tab", result.title);
-    else if (result.kind == WebView::ElytraCommandBarResultKind::Command && !result.shortcut.is_empty())
-        description = qformatted("{}, {}", result.title, result.shortcut);
+    else if (auto hint = hint_of_command(result); !hint.isEmpty())
+        description = qformatted("{}, {}", description, hint);
     m_field->setAccessibleDescription(description);
 }
 

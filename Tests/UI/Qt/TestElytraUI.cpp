@@ -21,6 +21,7 @@
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
+#include <UI/Qt/Theme.h>
 #include <UI/Qt/WindowToolbar.h>
 
 #include <QAction>
@@ -589,6 +590,114 @@ TEST_CASE(elytra_command_bar_runs_commands)
         store.remove_item(id);
     MUST(store.remove_space(work));
     Application::the().sidebar_items_changed();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+static ElytraCommandBar& open_command_bar(BrowserWindow& window)
+{
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_T));
+    VERIFY(action);
+    action->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar && bar->isVisible());
+    return *bar;
+}
+
+static void close_window_and_wait(BrowserWindow& window)
+{
+    QPointer<BrowserWindow> pointer = &window;
+    window.close();
+    VERIFY(QTest::qWaitFor([&] { return !pointer; }));
+}
+
+TEST_CASE(elytra_command_bar_switches_between_dark_and_light)
+{
+    using WebView::ThemePreference;
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto original = Application::settings().appearance();
+    auto appearance = original;
+    appearance.interface_theme = ThemePreference::Light;
+    appearance.website_color_scheme = ThemePreference::Light;
+    Application::settings().set_appearance(appearance);
+
+    // The page's title tells which color scheme it sees, which it only learns from the Hub.
+    auto& window = new_active_window({ parse_url("data:text/html,<script>const q=matchMedia('(prefers-color-scheme: dark)');const f=()=>document.title=q.matches?'Sees dark':'Sees light';q.onchange=f;f()</script>"sv) });
+    auto* tab = window.current_tab();
+    VERIFY(QTest::qWaitFor([&] { return tab->title() == "Sees light"; }));
+    VERIFY(QTest::qWaitFor([&] { return !Theme::is_dark(); }));
+
+    auto run_first_result_for = [&](QString const& text) {
+        auto& bar = open_command_bar(window);
+        type_text(bar.field(), text);
+        VERIFY(!bar.results().is_empty());
+        auto id = bar.results().first().command_id;
+        press_key(bar.field(), Qt::Key_Return);
+        return id;
+    };
+
+    // Websites that were set to light follow the window.
+    EXPECT_EQ(run_first_result_for("dark"), "toggle-dark-mode"sv);
+    EXPECT_EQ(Application::settings().appearance().interface_theme, ThemePreference::Dark);
+    EXPECT_EQ(Application::settings().appearance().website_color_scheme, ThemePreference::System);
+    VERIFY(QTest::qWaitFor([&] { return Theme::is_dark() && tab->title() == "Sees dark"; }));
+
+    // In a dark window, "dark" finds the choice in use rather than the way out of it.
+    auto& bar = open_command_bar(window);
+    type_text(bar.field(), "dark");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "appearance:dark"sv);
+    EXPECT_EQ(bar.results().first().state, "Current"sv);
+    bar.close_immediately();
+
+    for (auto const* text : { "theme", "mode", "appearance", "light" }) {
+        auto& bar = open_command_bar(window);
+        type_text(bar.field(), text);
+        VERIFY(!bar.results().is_empty());
+        EXPECT_EQ(bar.results().first().command_id, "toggle-dark-mode"sv);
+        bar.close_immediately();
+    }
+
+    EXPECT_EQ(run_first_result_for("light"), "toggle-dark-mode"sv);
+    EXPECT_EQ(Application::settings().appearance().interface_theme, ThemePreference::Light);
+    VERIFY(QTest::qWaitFor([&] { return !Theme::is_dark() && tab->title() == "Sees light"; }));
+
+    EXPECT_EQ(run_first_result_for("appearance: system"), "appearance:system"sv);
+    EXPECT_EQ(Application::settings().appearance().interface_theme, ThemePreference::System);
+    EXPECT_EQ(Application::settings().appearance().show_home_button, original.show_home_button);
+
+    close_window_and_wait(window);
+    Application::settings().set_appearance(original);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_command_bar_flips_switches_and_opens_settings_sections)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& window = new_active_window({ URL::about_blank() });
+    auto shown = Application::settings().appearance().show_home_button;
+
+    for (auto expected : { !shown, shown }) {
+        auto& bar = open_command_bar(window);
+        type_text(bar.field(), "show home");
+        VERIFY(!bar.results().is_empty());
+        EXPECT_EQ(bar.results().first().command_id, "show-home-button"sv);
+        EXPECT_EQ(bar.results().first().state, expected ? "Off"sv : "On"sv);
+        press_key(bar.field(), Qt::Key_Return);
+        EXPECT_EQ(Application::settings().appearance().show_home_button, expected);
+    }
+
+    // The second section opens in the tab that shows the first.
+    for (auto const& [text, url] : { std::pair { "settings: priv", "about:settings#privacy"sv }, std::pair { "settings: adv", "about:settings#advanced"sv } }) {
+        auto& bar = open_command_bar(window);
+        type_text(bar.field(), text);
+        VERIFY(!bar.results().is_empty());
+        press_key(bar.field(), Qt::Key_Return);
+        VERIFY(QTest::qWaitFor([&] { return window.current_tab()->url().serialize() == url; }));
+        EXPECT_EQ(window.tab_count(), 2);
+        VERIFY(QTest::qWaitFor([&] { return !window.current_tab()->is_loading(); }));
+    }
+
+    close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
