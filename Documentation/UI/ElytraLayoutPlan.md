@@ -1,6 +1,6 @@
 # Elytra layout for Ladybird: plan
 
-Status: phases 1 to 4 are implemented; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
+Status: phases 1 to 4 are implemented; phase 5 is deferred at the user's request; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
 
 ## 1. What Arc does (the parts we want)
 
@@ -91,9 +91,13 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#comma
 - [x] **`Cmd+L`** opens the bar on the current URL, selected, and Return loads in the current tab. A click on the sidebar's address field does the same, and the field stays a display of the domain.
 - [x] **One search surface**: in the Elytra layout, View ▸ Search Tabs… (`Cmd+Shift+A`) opens the bar on the window's tabs alone. `AllTabsPopover` is unchanged, and the other layouts keep it.
 - Tests: the unit tests above, and `TestElytraUI` cases for `Cmd+T` and switching to a tab, `Cmd+L` and the address field, running commands and the tabs-only mode, and the other layouts' `Cmd+T`.
-- Deferred: the sidebar's New Tab row still opens a blank tab; recently closed tabs in the tabs-only mode (Reopen Closed Tab is a command); a list of recent tabs or pages while the field is empty; telling extensions that `Cmd+Option+N` is taken.
+- [x] **Settings**: dark, light and system appearance, a few switches, and the sections of about:settings are commands. See [ElytraLayout.md](ElytraLayout.md#settings).
+- [x] **Follow-ups**: the sidebar's New Tab row opens the bar; recently used tabs and often visited sites show while the field is empty; the tabs-only mode ends with the recently closed tabs; and what gives the address field the keyboard (a new blank tab, launch, F6) opens the bar.
+- Deferred: the address field opening the bar when Tab moves the focus to it; telling extensions that `Cmd+Option+N` is taken.
 
-### Phase 5: Auto-archive
+### Phase 5: Auto-archive (deferred)
+
+Deferred at the user's request. The design stays here for when it is picked up again.
 
 - Setting: `archive_today_tabs_after` (12 h default, 24 h, 7 d, 30 d, never).
 - A timer per window walks Today tabs. It closes those whose last activation is older than the threshold, unless a `DiscardBlocker` applies (audio, capture, unsaved form, and so on). This is separate from discarding: discarding unloads, archiving closes.
@@ -127,7 +131,7 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#comma
 3. ~~Folders, drag/drop, persisting pinned home URLs.~~ Done.
 4. ~~Spaces (model, switcher, shortcuts, move tab), then theming.~~ Done.
 5. ~~Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).~~ Done.
-6. Auto-archive and `about:archive`.
+6. Auto-archive and `about:archive`. Deferred at the user's request.
 7. Split View spike, then implementation.
 8. Peek, then the mini window.
 

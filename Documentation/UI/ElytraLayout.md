@@ -69,20 +69,21 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
 
 ### Opening it
 
-- **⌘T** (Ctrl+T) opens it empty. Return opens what it found in a new tab, or switches to the tab that already shows it.
+- **⌘T** (Ctrl+T), and the sidebar's New Tab row, open it empty. Return opens what it found in a new tab, or switches to the tab that already shows it.
 - **⌥⌘N** (Ctrl+Alt+N) is File ▸ New Tab, for a blank tab, as ⌘T no longer gives one. No other shortcut of the browser's uses it. File ▸ Command Bar… sits below New Tab.
-- **⌘L** (Ctrl+L, Alt+D), File ▸ Open Location…, and a click on the sidebar's address field open it on the current tab's address, all selected. Return then loads in that tab rather than a new one. The address field stays a display of the domain. It still takes the keyboard where the other layouts give it the keyboard (a new blank tab, launch, F6), and edits in place there.
-- **View ▸ Search Tabs…** (⇧⌘A) opens it on the window's tabs alone, so there is one search surface. The other layouts keep the all-tabs list.
+- **⌘L** (Ctrl+L, Alt+D), File ▸ Open Location…, and a click on the sidebar's address field open it on the current tab's address, all selected. Return then loads in that tab rather than a new one. The address field stays a display of the domain. Where the other layouts give the field the keyboard (a new blank tab, launch, F6), the bar opens on the tab's address too: empty for a blank tab, where Return loads in that tab. If the window isn't active yet, as at launch, the bar opens once it is, within three seconds. Closing the bar gives the focus back to where it was, and doesn't open it again. Moving through the window with Tab still stops at the field, which edits in place then, as a popover that opened for passing it would get in the way.
+- **View ▸ Search Tabs…** (⇧⌘A) opens it on the window's tabs, with those closed recently below them, so there is one search surface. The other layouts keep the all-tabs list.
 - Esc, a click outside it, or running a row closes it.
 
 ### Surface
 
 - A popover card (`pop`, `edge` ring, 12 px radius, Popover elevation) centered over the page, its top a sixth of the way down the page and at least 32 px from its top. It is 640 px wide, the width of a Ladybird page's content column, and narrower in a narrow window, with 24 px of room on each side and at least 320 px. It opens and closes as popovers do, growing out of its top center.
-- The card is the field: 44 px tall, 16 px text, with no fill or ring of its own. The card shows nothing else until there are rows, so it is never an empty list.
-- Below the field, a `sep-soft` divider inset 8 px, then the rows with 6 px of padding above and below. Rows are those of the address field's suggestions: 34 px, with a 6 px radius, 9 of them before the list scrolls, which only the tabs-only list is long enough to do.
+- The card is the field: 44 px tall, 16 px text, with no fill or ring of its own. The card shows nothing else while there are no rows, so it is never an empty list.
+- Below the field, a `sep-soft` divider inset 8 px, then the rows with 6 px of padding above and below. Rows are those of the address field's suggestions: 34 px, with a 6 px radius, 9 of them before the list scrolls, which only the tabs-only list is long enough to do. A section's title is a 28 px line in 12 px `muted` above its first row ("Recently Closed").
 - A row has a 16 px icon, the title in 13 px `text`, the address after it in 12 px `muted`, elided in the middle, and a hint at its end in 12 px:
   - The icon says what the row is: the favicon of a tab or page, a globe or a star for a page or a bookmark without one, a magnifier for a search, and a `›` prompt in `muted` for a command, the prompt that asks for commands.
-  - The hint is "Switch to Tab" for a tab, with its space when the window has more than one ("Switch to Tab · Work"), "Favorite" or "Pinned" for one that hasn't loaded, "Bookmark" for a bookmark, and a command's shortcut, in `shortcut`. Pages and searches have none, as the address field's suggestions don't.
+  - A text elides only when it is wider than the room it can have: a third of the row for the hint, and two thirds of the rest for a title with an address after it.
+  - The hint is "Switch to Tab" for a tab, with its space when the window has more than one ("Switch to Tab · Work"), "Favorite" or "Pinned" for one that hasn't loaded, "Bookmark" for a bookmark, "Reopen" for a closed tab, and, in `shortcut`, a command's shortcut and what its setting is set to ("On", "Off", or "Current" for the choice in use). Pages and searches have none, as the address field's suggestions don't.
 - The selected row has the `press` fill. The colors are the panel tokens, so the bar follows the light and dark appearances and increased contrast as the other popovers do. Space tints never reach it.
 
 ### Rows
@@ -90,6 +91,8 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
 - **Order**: the window's tabs first, from every space; then history, bookmarks, and Favorites and pinned items that haven't loaded; then the web (the search, and the search engine's suggestions). Within each group, rows rank by how well they match: the whole title or address, its start, the start of each of its words, then anywhere in it.
 - **One tab per page**: a page that a tab already shows becomes that tab's row, so Return goes to the tab rather than opening the page again. Addresses are compared without their scheme, "www.", fragment and trailing slash.
 - **Commands** rank with the tabs. A command that the text names (one of its words, one of its keywords, or three letters or more that start its title) comes just before a tab that matches as well, and any other just after. One that only matches inside a word comes after the places. **>** lists the commands alone, every one in order of its title until more is typed.
+- **Before anything is typed**, the bar suggests up to 4 of the window's other open tabs, the one used last first, then up to 4 sites from the browsing history, by how often and how recently they were visited, with one page for each. Blank tabs, and pinned items that haven't loaded, aren't suggested, nor is a page that a tab shows. Which tabs were used last is kept in memory only. A bar that edits an address suggests them only while its field is empty, and selects none, so Return doesn't leave the tab. A private window suggests only its own tabs.
+- **Recently closed**: the tabs-only mode ends with the last 10 closed tabs and windows, from the session store, as in the all-tabs list. Return reopens one. A private window lists only what was closed in private windows.
 - At most 8 rows, and every tab in the tabs-only mode.
 - The top row is selected, so Return runs it. The search engine's suggestions arrive after the tabs and commands, and a row the user moved to stays selected as they do. With no row, Return loads the text as typed.
 
@@ -105,27 +108,33 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
 - The layout's own: **Copy URL**, **Pin Tab** (or Unpin Tab), **Add to Favorites** (or Remove from Favorites), **Move Tab to Space…**, **Switch to Space…**, **New Space…**, **Clear Today**, **Toggle Sidebar** and **Close Tab**. The last three, and Pin Tab, are the actions of the same name, with their shortcuts.
 - Move Tab to Space… and Switch to Space… ask which space in the bar itself: running one puts "> Switch to Space: " in the field, which lists a command for each other space. Typing a space's name finds those commands at once.
 
+### Settings
+
+- **Appearance**: **Switch to Dark Mode** (or Light), which goes by how the windows look now, and **Appearance: Dark**, **Appearance: Light** and **Appearance: System**. "dark", "light", "theme", "appearance" and "mode" find them first. In a dark window, "dark" finds Appearance: Dark, marked "Current", and not the switch to light, so that Return never does the opposite of what was typed.
+- They set the interface theme, and websites end up matching it. Websites follow the interface theme while their own color scheme is on System. If it was set to something other than the chosen theme, it goes back to System (`appearance_with_interface_theme()`), as a dark window with light pages isn't what "dark mode" asks for. Giving websites a color scheme of their own stays in the View menu and the settings page.
+- **Switches**, each with its state: Force Dark Mode on This Site, Force Dark Mode on All Sites, Block Ads and Trackers, Block Ads and Trackers on This Site, Always Show Scrollbars, Show Home Button and Show Bookmarks Bar. In a private window, forcing dark on a site lasts for the private session, and blocking on a site isn't offered, as the settings would keep the site.
+- **Sections**: Settings: Appearance, Search, Startup and Browsing, Memory, Privacy and Security, Permissions, Content Blocking, Feedback and Advanced each open that section of about:settings, in the tab that already shows the settings if there is one. Settings that are risky to flip by accident, such as DNS, clearing data and crash reports, are only reached this way.
+- A change goes the way of every settings change of the UI: `WebView::Settings` tells every window, and sends the change to the Hub, which owns the settings, saves them and tells the pages.
+
 ### Known limits
 
-- The sidebar's New Tab row still opens a blank tab, where Arc opens the Command Bar.
-- The tabs-only mode doesn't list recently closed tabs, as the all-tabs list does. Reopen Closed Tab is a command.
-- The bar shows nothing while its field is empty, where Arc lists recent tabs.
+- With Tab, the address field still takes the keyboard and edits in place.
 - Extensions are told that ⌘T is the browser's, but not ⌥⌘N.
 
 ## Code layout
 
 - `Libraries/LibWebView/SidebarStore.{h,cpp}`: the Favorites, pinned items, spaces, and which space and item each session window and tab shows.
-- `Libraries/LibWebView/ElytraCommandBar.{h,cpp}`: the Command Bar's commands (`ElytraCommandRegistry`) and how its rows are ranked and merged (`rank_elytra_command_bar_results()`).
+- `Libraries/LibWebView/ElytraCommandBar.{h,cpp}`: the Command Bar's commands (`ElytraCommandRegistry`) and how its rows are ranked and merged (`rank_elytra_command_bar_results()`), or suggested before anything is typed (`suggest_elytra_command_bar_results()`).
 - `Libraries/LibWebView/ElytraSettings.{h,cpp}`: the `SidebarLayout` setting, its JSON key, and the sidebar settings that the Elytra layout implies.
 - `Libraries/LibWebView/WebUI/ElytraSpacesSettings.{h,cpp}`: the settings page's Spaces interfaces.
 - `Libraries/LibWebView/Elytra.cmake` lists those sources, apart from upstream's list.
-- `Base/res/ladybird/about-pages/settings/spaces.js`: the Spaces card, which builds itself into the Appearance panel.
+- `Base/res/ladybird/about-pages/settings/spaces.js`: the Spaces card, which builds itself into the Appearance panel. `settings/section-links.js` goes to a section by its fragment while the page is already open.
 - `UI/Qt/Elytra/`, listed in `Sources.cmake`:
   - `ElytraSidebar`, owned by `BrowserWindow`: keeps the window's tabs in step with the sidebar store. Pinning, unpinning and unloading items, Favorites, folders and their menus, Clear, the back arrow to the pinned URL, the tab menu's entries, launch restore of the tabs' items, the Pin Tab action (Ctrl/Cmd+D) and the bookmark shortcut's hand-over. It also opens the sidebar store beside the session.
   - `ElytraSidebarSections`, owned by `TabBar`: lays out and paints the sidebar's Favorites grid, pinned rows, folder rows, divider and Today tabs, and takes their presses, hovers, drops and tooltips. `SidebarDropTarget` is where a dragged tab lands.
   - `ElytraSidebarChrome`, owned by `TabWidget`: the page card, the hidden sidebar and its slide-out from the window's edge (with its shadow and the traffic lights), the toggle at the start of the top row, and the footer that holds only the space switcher.
   - `ElytraTabBarMetrics.h`: the tab bar's metrics that the two above draw with, which `TabBar.cpp` fills in (`elytra_tab_bar_metrics()`), so they follow upstream's changes to them.
-  - `ElytraCommandBar` (the Command Bar, which the window doesn't know of: it is one of the window's children, made the first time it opens) and `ElytraCommands` (the commands it fills its registry with).
+  - `ElytraCommandBar` (the Command Bar, which the window doesn't know of: it is one of the window's children, made the first time it opens), `ElytraCommands` (the commands it fills its registry with) and `ElytraSettingsCommands` (those for the settings).
   - `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint).
 - Tests: `Tests/LibWebView/TestSidebarStore.cpp`, `Tests/LibWebView/TestElytraTabSettings.cpp`, `Tests/LibWebView/TestElytraCommandBar.cpp`, `Tests/UI/Qt/TestElytraSessionSchema.cpp` (in `TestUIQt`) and `Tests/UI/Qt/TestElytraUI.cpp` (its own browser test, like `TestBrowserUI`), listed in each directory's `ElytraTests.cmake`.
 - Upstream files only get thin hooks, each marked `// Elytra:` (`<!-- Elytra: -->` in HTML, `/* Elytra: */` in CSS, `# Elytra:` in CMake). See the [plan's Upstream compatibility section](ElytraLayoutPlan.md#6-upstream-compatibility).
@@ -139,8 +148,8 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
   - `TabWidget` owns `ElytraSidebarChrome` (a member, its accessor and a friend declaration) and calls into it from `set_tab_bar_visible()`, `set_vertical_tabs_expanded()`, `rebuild_layout()`, `eventFilter()`, `can_expand_vertical_tabs_on_hover()`, `cursor_is_over_vertical_tabs()`, `vertical_tabs_layout_width()`, `minimum_vertical_tabs_expanded_width()`, `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `float_sidebar_buttons_while_toggling()`, `rebuild_layout_for_vertical_tabs()`, `paint_vertical_tabs_column()`, `add_page_to_page_column()`, `current_vertical_tabs_width()`, `update_vertical_tabs_resize_handle()`, `update_vertical_tabs_content_separator()`, `vertical_tabs_chrome_rect()`, `update_tab_layout()`, `update_vertical_tabs_overlay_geometry()`, `update_vertical_tabs_content_overlay()` and `update_vertical_tabs_hover_expanded()`.
   - `elytra_tab_bar_metrics()` at the end of `TabBar.cpp`.
 - `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`.
-- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), revealing the hidden sidebar for the address field in `focus_location_editor()`, and a click on the address field opening the Command Bar, in `eventFilter()`.
-- `UI/Qt/Application.h`, `Application.cpp`: the sidebar store (a member, `sidebar_store()` and `sidebar_items_changed()`, which `ElytraSidebar.cpp` defines), opened in `create_session_store()` before the session store migrates, and the members of the Pin Tab and Command Bar actions.
+- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), revealing the hidden sidebar for the address field in `focus_location_editor()`, that function opening the Command Bar instead, and a click on the address field opening the Command Bar, in `eventFilter()`.
+- `UI/Qt/Application.h`, `Application.cpp`: the sidebar store (a member, `sidebar_store()` and `sidebar_items_changed()`, which `ElytraSidebar.cpp` defines), opened in `create_session_store()` before the session store migrates, the members of the Pin Tab and Command Bar actions, and a friend declaration for `open_elytra_settings_section()`.
 - `UI/Qt/ApplicationActions.cpp`: the Pin Tab action in the View menu and the window's actions, its creation and update, and Ctrl/Cmd+W unloading a pinned item. The Command Bar action in the File menu and the window's actions, its creation, and its shortcut and New Tab's, set once the shortcuts are and in `update_vertical_tabs_action()`. Open Location… and Search Tabs… opening the Command Bar.
 - `UI/Qt/Bookmarks.cpp`: Toggle Bookmark giving up Ctrl/Cmd+D in the Elytra layout.
 - `UI/Qt/WindowToolbar.{h,cpp}`: `set_feedback_button_allowed()` and `location_edit_has_focus()`.
@@ -148,5 +157,5 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
 - `UI/Qt/MacWindow.{h,mm}`: `set_appkit_window_controls_hidden()`.
 - `UI/Qt/Theme.cpp`: the space tint in `chrome_palette()` and `chrome()`.
 - `Libraries/LibWebView/Settings.{h,cpp}`: the `sidebar_layout` field of `TabSettings` and calls into `ElytraSettings` where the tab settings are reset, parsed, serialized and set. `Forward.h` declares `SidebarStore`. `Application.cpp` starts tests in upstream's default tab layout. `WebUI/SettingsUI.cpp` registers the Spaces interfaces.
-- `Base/res/ladybird/about-pages/`: the Elytra choice in `settings.html`, `welcome.html`, `settings/tabs.js` and `welcome.js`, the `spaces.js` script in `settings.html`, and the choice's preview in `ladybird.css`.
-- CMake: one include each in `UI/Qt/CMakeLists.txt`, `Libraries/LibWebView/CMakeLists.txt`, `Tests/UI/Qt/CMakeLists.txt` and `Tests/LibWebView/CMakeLists.txt`, and `spaces.js` in `UI/cmake/ResourceFiles.cmake`.
+- `Base/res/ladybird/about-pages/`: the Elytra choice in `settings.html`, `welcome.html`, `settings/tabs.js` and `welcome.js`, the `section-links.js` and `spaces.js` scripts in `settings.html`, and the choice's preview in `ladybird.css`.
+- CMake: one include each in `UI/Qt/CMakeLists.txt`, `Libraries/LibWebView/CMakeLists.txt`, `Tests/UI/Qt/CMakeLists.txt` and `Tests/LibWebView/CMakeLists.txt`, and `section-links.js` and `spaces.js` in `UI/cmake/ResourceFiles.cmake`.
