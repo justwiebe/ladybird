@@ -15,6 +15,7 @@
 #include <UI/Qt/Elytra/ElytraSettingsCommands.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
 
@@ -117,6 +118,116 @@ static void add_action_commands(WebView::ElytraCommandRegistry& registry, QList<
     }
 }
 
+// These ask for a space or a tab in the bar, by putting their title there, which lists the commands for each of them.
+static Function<void()> ask_in_bar(ElytraCommandBar& bar, StringView title)
+{
+    return [bar_pointer = QPointer(&bar), text = qstring_from_ak_string(MUST(String::formatted("{} {}: ", WebView::ELYTRA_COMMAND_PREFIX, title)))] {
+        // NB: The bar has just closed to run this, and opens again once it has.
+        QTimer::singleShot(0, bar_pointer, [bar_pointer, text] {
+            if (bar_pointer)
+                bar_pointer->open(ElytraCommandBar::Purpose::NewTab, text);
+        });
+    };
+}
+
+static void add_split_commands(WebView::ElytraCommandRegistry& registry, BrowserWindow& window, ElytraCommandBar& bar)
+{
+    auto& splits = window.elytra_splits();
+    auto* tab = window.current_tab();
+    if (!splits.is_available() || !tab)
+        return;
+    QPointer<BrowserWindow> window_pointer { &window };
+    QPointer<Tab> tab_pointer { tab };
+    auto native_text = [](QKeySequence const& sequence) {
+        return ak_string_from_qstring(sequence.toString(QKeySequence::NativeText));
+    };
+    auto can_add_pane = [window_pointer, tab_pointer] {
+        return window_pointer && tab_pointer && window_pointer->elytra_splits().can_add_pane_to(*tab_pointer);
+    };
+
+    Vector<Tab*> other_tabs;
+    for (int i = 0; i < window.tab_count(); ++i) {
+        if (auto* other = window.tab_at(i); splits.can_split(*tab, *other))
+            other_tabs.append(other);
+    }
+    registry.add({
+        .id = "split-with"_string,
+        .title = "Split with…"_string,
+        .keywords = keywords(Array { "split"sv, "view"sv, "pane"sv, "side"sv }),
+        .shortcut = {},
+        .enabled = [has_other_tabs = !other_tabs.is_empty()] { return has_other_tabs; },
+        .run = ask_in_bar(bar, "Split with"sv),
+    });
+    registry.add({
+        .id = "split-with-new-tab"_string,
+        .title = "Split with New Tab…"_string,
+        .keywords = keywords(Array { "split"sv, "view"sv, "pane"sv, "side"sv }),
+        .shortcut = native_text(ElytraSplits::new_pane_shortcut()),
+        .enabled = AK::move(can_add_pane),
+        .run = [window_pointer] {
+            // NB: The bar has just closed to run this, and opens again once it has.
+            QTimer::singleShot(0, window_pointer, [window_pointer] {
+                if (window_pointer)
+                    window_pointer->elytra_splits().choose_new_pane();
+            }); },
+    });
+    for (auto* other : other_tabs) {
+        auto title = other->title().isEmpty() ? qstring_from_ak_string(other->url().serialize()) : other->title();
+        WebView::ElytraCommand command {
+            .id = MUST(String::formatted("split-with:{}", reinterpret_cast<FlatPtr>(other))),
+            .title = MUST(String::formatted("Split with: {}", title)),
+            .keywords = {},
+            .shortcut = {},
+            .enabled = {},
+            .run = [window_pointer, tab_pointer, other_pointer = QPointer(other)] {
+                if (window_pointer && tab_pointer && other_pointer)
+                    window_pointer->elytra_splits().split(*tab_pointer, *other_pointer);
+            },
+        };
+        command.is_listed_without_query = false;
+        registry.add(move(command));
+    }
+
+    if (!splits.is_in_split(*tab))
+        return;
+    registry.add({
+        .id = "separate-split"_string,
+        .title = "Separate Split"_string,
+        .keywords = keywords(Array { "split"sv, "unsplit"sv, "pane"sv, "tabs"sv }),
+        .shortcut = {},
+        .enabled = {},
+        .run = [window_pointer, tab_pointer] {
+            if (window_pointer && tab_pointer)
+                window_pointer->elytra_splits().separate(*tab_pointer); },
+    });
+    auto is_stacked = splits.is_stacked(*tab);
+    registry.add({
+        .id = "toggle-stacked-split"_string,
+        .title = is_stacked ? "Place Panes Side by Side"_string : "Stack Panes"_string,
+        .keywords = keywords(Array { "split"sv, "vertical"sv, "horizontal"sv }),
+        .shortcut = {},
+        .enabled = {},
+        .run = [window_pointer, tab_pointer, is_stacked] {
+            if (window_pointer && tab_pointer)
+                window_pointer->elytra_splits().set_stacked(*tab_pointer, !is_stacked); },
+    });
+    auto add_focus_command = [&](String id, String title, QKeySequence const& shortcut, int direction) {
+        registry.add({
+            .id = move(id),
+            .title = move(title),
+            .keywords = keywords(Array { "split"sv, "switch"sv }),
+            .shortcut = native_text(shortcut),
+            .enabled = {},
+            .run = [window_pointer, direction] {
+                if (window_pointer)
+                    window_pointer->elytra_splits().focus_neighboring_pane(direction);
+            },
+        });
+    };
+    add_focus_command("focus-next-pane"_string, "Focus Next Pane"_string, ElytraSplits::next_pane_shortcut(), 1);
+    add_focus_command("focus-previous-pane"_string, "Focus Previous Pane"_string, ElytraSplits::previous_pane_shortcut(), -1);
+}
+
 void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserWindow& window, ElytraCommandBar& bar)
 {
     registry.clear();
@@ -214,6 +325,7 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
                 window_pointer->elytra_spaces().create_space_with_dialog(); },
     });
 
+    add_split_commands(registry, window, bar);
     add_elytra_settings_commands(registry, window);
 
     if (!window.elytra_spaces().is_active())
@@ -223,18 +335,6 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
     auto current_space = window.elytra_spaces().current_space_id();
     auto tab_space = tab ? window.elytra_spaces().space_of(*tab) : Optional<WebView::SidebarSpaceId> {};
     auto has_other_spaces = store.spaces().size() > 1;
-    QPointer<ElytraCommandBar> bar_pointer { &bar };
-
-    // These ask for the space in the bar, by putting their title there, which lists the commands for each space.
-    auto ask_for_space = [bar_pointer](StringView title) {
-        return [bar_pointer, text = qstring_from_ak_string(MUST(String::formatted("{} {}: ", WebView::ELYTRA_COMMAND_PREFIX, title)))] {
-            // NB: The bar has just closed to run this, and opens again once it has.
-            QTimer::singleShot(0, bar_pointer, [bar_pointer, text] {
-                if (bar_pointer)
-                    bar_pointer->open(ElytraCommandBar::Purpose::NewTab, text);
-            });
-        };
-    };
 
     registry.add({
         .id = "switch-to-space"_string,
@@ -242,7 +342,7 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
         .keywords = keywords(Array { "space"sv, "go"sv }),
         .shortcut = {},
         .enabled = [has_other_spaces] { return has_other_spaces; },
-        .run = ask_for_space("Switch to Space"sv),
+        .run = ask_in_bar(bar, "Switch to Space"sv),
     });
     registry.add({
         .id = "move-tab-to-space"_string,
@@ -250,7 +350,7 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
         .keywords = keywords(Array { "space"sv, "move"sv }),
         .shortcut = {},
         .enabled = [has_other_spaces, tab_space] { return has_other_spaces && tab_space.has_value(); },
-        .run = ask_for_space("Move Tab to Space"sv),
+        .run = ask_in_bar(bar, "Move Tab to Space"sv),
     });
 
     for (auto const& space : store.spaces()) {
