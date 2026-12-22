@@ -1,6 +1,6 @@
 # Elytra layout
 
-The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. It is the default for new profiles in this fork; settings files that already hold tab settings keep their layout. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Elytra", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on (spaces and the Command Bar), and follows Quiet's rules unless it says otherwise.
+The Elytra layout is Ladybird's sidebar-first layout, named after a ladybird's folding wing covers. It is the default for new profiles in this fork; settings files that already hold tab settings keep their layout. Arc's sidebar inspired it. Settings and the window's Tab Layout menu call it "Elytra", and code calls it `SidebarLayout::Elytra`, which settings store as `"elytra"` (settings saved as `"arc"` before the rename are still read as Elytra). [ElytraLayoutPlan.md](ElytraLayoutPlan.md) is the plan for its phases. [QuietDesign.md](QuietDesign.md) describes its sidebar, page card and sections. This document holds what the layout adds from phase 3 on (spaces, the Command Bar and Peek), and follows Quiet's rules unless it says otherwise.
 
 ## Sidebar chrome
 
@@ -121,9 +121,45 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
 - With Tab, the address field still takes the keyboard and edits in place.
 - Extensions are told that ⌘T is the browser's, but not ⌥⌘N.
 
+## Peek
+
+A Peek shows a link's page in a card over the current page, which is dimmed, to look at and dismiss without making a tab.
+
+### Opening it
+
+- **Shift-click** on a link, or Shift+Return on a focused one. Without the layout, Shift-click follows the link in place, as it does upstream. A link to a new tab opens in the Peek too, and so does a page that a script opens for a Shift-click, unless it asks for a popup window. The other modified clicks and the middle click are unchanged.
+- **From a Pinned tab or a Favorite**, a link of its page to a different site than the item's home URL. Sites differ when their registrable domains do; hosts without one, such as IP addresses, are compared as they are. Only links the user follows count: not redirects, forms, navigations by scripts, back and forward, the address field, or links in frames. A cross-site link to a new tab still opens a tab.
+- A pinned tab that has left its home site follows links in place, until it is back on it.
+- Links to parts of the same page, and links that the page's scripts handle themselves, never open a Peek.
+
+### The card
+
+- The page behind is covered by black at 35%, with the page card's corners. The card is centered over it with a radius of 12px, the popovers' shadow, 24 to 96px of room at the sides and 16 to 40px above and below, and is 1280px wide at most. It follows the page as the window or the sidebar resizes.
+- Its header (36px) has Close at the left, the page's host and title in the middle, and Open as Tab at the right. The host always shows, as the page chooses its title.
+
+### Closing and keeping it
+
+- **Esc** goes to the page first (which may use it, or leave fullscreen or pointer lock), then stops loading or closes the find bar, and closes the Peek only once none of them took it. Clicking the dimmed page, Ctrl/Cmd+W and the Command Bar's "Close Peek" close it too. All of these let the page ask to stay (`beforeunload`).
+- **Ctrl/Cmd+Return**, when the page leaves it alone, the header's button and "Open Peek as Tab" move the live page, without loading it again, to a tab right after the one it was opened from, or first among Today's tabs if that one is pinned, and select it.
+
+### What it belongs to
+
+- A Peek belongs to the tab it was opened from, its owner, which has one at most: a new one takes its place. Switching to another tab or space hides it, and coming back shows it. It closes when its owner closes, unloads or moves to another window, when the window closes, and when the window leaves the Elytra layout.
+- It is in no list of tabs, and in neither the session nor the closed tabs, until it becomes a tab. Its pages are in the history as usual. In a private window it is private.
+- While it shows, it is the window's **front tab**: the toolbar, the address field, back, forward, reload, find, zoom, bookmarking and the Command Bar's page commands act on it. The Command Bar opens above it and closes before it.
+- The page behind ignores the pointer while the Peek shows, so its links don't highlight.
+- In a Peek, Shift-click follows the link in place, and links to new tabs open tabs, so Peeks never stack.
+
+### Known limits
+
+- Extensions don't see Peeks as tabs, and their shortcuts act on the owner.
+- A page can't go fullscreen in a Peek. Open it as a tab first.
+- Popup windows have no Peek.
+
 ## Code layout
 
 - `Libraries/LibWebView/SidebarStore.{h,cpp}`: the Favorites, pinned items, spaces, and which space and item each session window and tab shows.
+- `Libraries/LibWebView/ElytraPeek.{h,cpp}`: which links open in a Peek (`ElytraPeekPolicy`, one for each view in the Hub), and taking the navigation of such a link from its page (`open_navigation_in_elytra_peek()`).
 - `Libraries/LibWebView/ElytraCommandBar.{h,cpp}`: the Command Bar's commands (`ElytraCommandRegistry`) and how its rows are ranked and merged (`rank_elytra_command_bar_results()`), or suggested before anything is typed (`suggest_elytra_command_bar_results()`).
 - `Libraries/LibWebView/ElytraSettings.{h,cpp}`: the `SidebarLayout` setting, its JSON key, and the sidebar settings that the Elytra layout implies.
 - `Libraries/LibWebView/WebUI/ElytraSpacesSettings.{h,cpp}`: the settings page's Spaces interfaces.
@@ -134,6 +170,7 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
   - `ElytraSidebarSections`, owned by `TabBar`: lays out and paints the sidebar's Favorites grid, pinned rows, folder rows, divider and Today tabs, and takes their presses, hovers, drops and tooltips. `SidebarDropTarget` is where a dragged tab lands.
   - `ElytraSidebarChrome`, owned by `TabWidget`: the page card, the hidden sidebar and its slide-out from the window's edge (with its shadow and the traffic lights), the toggle at the start of the top row, and the footer that holds only the space switcher.
   - `ElytraTabBarMetrics.h`: the tab bar's metrics that the two above draw with, which `TabBar.cpp` fills in (`elytra_tab_bar_metrics()`), so they follow upstream's changes to them.
+  - `ElytraPeek` (the window's Peeks: each is a `Tab` outside the tab strip, in a card that is a native child widget above the page on macOS, with a page host of its own).
   - `ElytraCommandBar` (the Command Bar, which the window doesn't know of: it is one of the window's children, made the first time it opens), `ElytraCommands` (the commands it fills its registry with) and `ElytraSettingsCommands` (those for the settings).
   - `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint).
 - Tests: `Tests/LibWebView/TestSidebarStore.cpp`, `Tests/LibWebView/TestElytraTabSettings.cpp`, `Tests/LibWebView/TestElytraCommandBar.cpp`, `Tests/UI/Qt/TestElytraSessionSchema.cpp` (in `TestUIQt`) and `Tests/UI/Qt/TestElytraUI.cpp` (its own browser test, like `TestBrowserUI`), listed in each directory's `ElytraTests.cmake`.
@@ -147,14 +184,18 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
   - `TabBar` owns `ElytraSidebarSections` (a member, its accessor and a friend declaration) and calls into it where the sections take the place of its own vertical layout: the cache's invalidation (`tabInserted()`, `tabRemoved()`, `tabLayoutChange()`, `refresh_tab_layout()`, `did_replace_tab()`), `pinned_region()`, `vertical_tab_rect()`, `tab_index_at()`, `vertical_size_hint()`, `max_scroll_offset()`, `ensure_tab_visible()`, `update_tab_button_geometry()`, `tooltip_at()`, `paintEvent()`, `contextMenuEvent()`, the mouse events, the drop preview and `update_strip_drag()`. `TabBar::dragged_tab()` is the tab being dragged, which a space can take.
   - `TabWidget` owns `ElytraSidebarChrome` (a member, its accessor and a friend declaration) and calls into it from `set_tab_bar_visible()`, `set_vertical_tabs_expanded()`, `rebuild_layout()`, `eventFilter()`, `can_expand_vertical_tabs_on_hover()`, `cursor_is_over_vertical_tabs()`, `vertical_tabs_layout_width()`, `minimum_vertical_tabs_expanded_width()`, `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `float_sidebar_buttons_while_toggling()`, `rebuild_layout_for_vertical_tabs()`, `paint_vertical_tabs_column()`, `add_page_to_page_column()`, `current_vertical_tabs_width()`, `update_vertical_tabs_resize_handle()`, `update_vertical_tabs_content_separator()`, `vertical_tabs_chrome_rect()`, `update_tab_layout()`, `update_vertical_tabs_overlay_geometry()`, `update_vertical_tabs_content_overlay()` and `update_vertical_tabs_hover_expanded()`.
   - `elytra_tab_bar_metrics()` at the end of `TabBar.cpp`.
-- `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`.
-- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), revealing the hidden sidebar for the address field in `focus_location_editor()`, that function opening the Command Bar instead, and a click on the address field opening the Command Bar, in `eventFilter()`.
-- `UI/Qt/Application.h`, `Application.cpp`: the sidebar store (a member, `sidebar_store()` and `sidebar_items_changed()`, which `ElytraSidebar.cpp` defines), opened in `create_session_store()` before the session store migrates, the members of the Pin Tab and Command Bar actions, and a friend declaration for `open_elytra_settings_section()`.
+- `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`. For Peek: the member and accessor of `ElytraPeek`, `front_tab()`, Peeks in `for_each_tab()`, Peeks closing with the layout in `update_tabs_display()`, a tab's view coming and going in `initialize_tab_view()` and `uninitialize_tab()`, and pointer lock, `move_focus_between_chrome_and_page()` and `show_find_in_page()` acting on the front tab.
+- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), revealing the hidden sidebar for the address field in `focus_location_editor()`, that function opening the Command Bar instead, and a click on the address field opening the Command Bar, in `eventFilter()`. A Peek closing in `request_close()` and the view's `on_close`.
+- `UI/Qt/Application.h`, `Application.cpp`: the sidebar store (a member, `sidebar_store()` and `sidebar_items_changed()`, which `ElytraSidebar.cpp` defines), opened in `create_session_store()` before the session store migrates, the members of the Pin Tab and Command Bar actions, and a friend declaration for `open_elytra_settings_section()`. `active_tab()` is the front tab, and `window_of_view()` finds Peeks.
 - `UI/Qt/ApplicationActions.cpp`: the Pin Tab action in the View menu and the window's actions, its creation and update, and Ctrl/Cmd+W unloading a pinned item. The Command Bar action in the File menu and the window's actions, its creation, and its shortcut and New Tab's, set once the shortcuts are and in `update_vertical_tabs_action()`. Open Location… and Search Tabs… opening the Command Bar.
 - `UI/Qt/Bookmarks.cpp`: Toggle Bookmark giving up Ctrl/Cmd+D in the Elytra layout.
 - `UI/Qt/WindowToolbar.{h,cpp}`: `set_feedback_button_allowed()` and `location_edit_has_focus()`.
 - `UI/Qt/PageHost.h`, `PageHostMac.mm`: the page layer's rounded corners (`set_corner_radius()`).
 - `UI/Qt/MacWindow.{h,mm}`: `set_appkit_window_controls_hidden()`.
+- `UI/Qt/WebContentView.h`: `leave_page_host_of_its_own()`, for a Peek that becomes a tab.
+- `UI/Qt/RemoteView.{h,cpp}`, `HubConnection.{h,cpp}`: `set_elytra_peek_policy()`, sent again when the Hub's view is opened again, and the two callbacks that open a Peek.
+- `Services/Hub/`: the messages for these in `HubServer.ipc`, `HubClient.ipc` and `Rust/src/commands.rs`, and `View.cpp`, which sends a link's page to the UI to open in a Peek. The commands are fork-owned names, so upstream's stay as they are.
+- `Libraries/LibWebView/ViewImplementation.{h,cpp}`: the view's `ElytraPeekPolicy` and `on_open_in_elytra_peek`, and telling the policy of each press in `enqueue_input_event()`. `WebContentPage.cpp`: `did_request_navigation_start()` lets `open_navigation_in_elytra_peek()` take a link's navigation before it starts. LibWeb and WebContent have no hooks.
 - `UI/Qt/Theme.cpp`: the space tint in `chrome_palette()` and `chrome()`.
 - `Libraries/LibWebView/Settings.{h,cpp}`: the `sidebar_layout` field of `TabSettings` and calls into `ElytraSettings` where the tab settings are reset, parsed, serialized and set. `Forward.h` declares `SidebarStore`. `Application.cpp` starts tests in upstream's default tab layout. `WebUI/SettingsUI.cpp` registers the Spaces interfaces.
 - `Base/res/ladybird/about-pages/`: the Elytra choice in `settings.html`, `welcome.html`, `settings/tabs.js` and `welcome.js`, the `section-links.js` and `spaces.js` scripts in `settings.html`, and the choice's preview in `ladybird.css`.
