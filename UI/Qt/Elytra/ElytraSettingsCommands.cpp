@@ -90,7 +90,7 @@ static void add_switches(WebView::ElytraCommandRegistry& registry, BrowserWindow
     auto const& settings = Application::settings();
 
     // NB: A tab that waits to load has no view.
-    auto* tab = window.current_tab();
+    auto* tab = window.front_tab();
     if (tab && tab->is_loaded()) {
         QPointer<Tab> tab_pointer { tab };
         // NB: A private window's choice is kept in memory only, for as long as the private session lasts.

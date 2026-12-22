@@ -385,7 +385,7 @@ void ElytraCommandBar::changeEvent(QEvent* event)
 void ElytraCommandBar::open(Purpose purpose, QString const& text)
 {
     m_purpose = purpose;
-    m_location_tab = purpose == Purpose::EditLocation ? m_window.current_tab() : nullptr;
+    m_location_tab = purpose == Purpose::EditLocation ? m_window.front_tab() : nullptr;
     m_seeded_text = purpose == Purpose::EditLocation ? text : QString {};
     m_selection_is_explicit = false;
 
@@ -908,7 +908,7 @@ static QString editing_text_of(Tab const& tab)
 bool open_elytra_command_bar_for_location()
 {
     auto* window = window_with_command_bar();
-    auto* tab = window ? window->current_tab() : nullptr;
+    auto* tab = window ? window->front_tab() : nullptr;
     if (!tab)
         return false;
     ElytraCommandBar::for_window(*window).open(ElytraCommandBar::Purpose::EditLocation, editing_text_of(*tab));
@@ -936,7 +936,7 @@ bool elytra_command_bar_takes_location_edit_event(Tab& tab, QEvent& event)
     if (location_edit.hasFocus())
         return false;
     auto* window = as_if<BrowserWindow>(location_edit.window());
-    if (!window || !ElytraCommandBar::is_available_in(*window) || window->current_tab() != &tab)
+    if (!window || !ElytraCommandBar::is_available_in(*window) || window->front_tab() != &tab)
         return false;
 
     ElytraCommandBar::for_window(*window).open(ElytraCommandBar::Purpose::EditLocation, editing_text_of(tab));
@@ -961,7 +961,7 @@ static void open_bar_on_address_of(BrowserWindow& window, Tab& tab)
 bool open_elytra_command_bar_for_location_editor(Tab& tab)
 {
     auto* window = as_if<BrowserWindow>(tab.window());
-    if (!window || !tab.is_loaded() || !ElytraCommandBar::is_available_in(*window) || window->current_tab() != &tab)
+    if (!window || !tab.is_loaded() || !ElytraCommandBar::is_available_in(*window) || window->front_tab() != &tab)
         return false;
     if (window->isActiveWindow()) {
         open_bar_on_address_of(*window, tab);
@@ -978,7 +978,7 @@ bool open_elytra_command_bar_for_location_editor(Tab& tab)
             return;
         pending->deleteLater();
         QTimer::singleShot(0, window, [window, tab] {
-            if (tab && tab->is_loaded() && window->current_tab() == tab && window->isActiveWindow() && !QApplication::activePopupWidget())
+            if (tab && tab->is_loaded() && window->front_tab() == tab && window->isActiveWindow() && !QApplication::activePopupWidget())
                 open_bar_on_address_of(*window, *tab);
         });
     });

@@ -11,6 +11,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraCommands.h>
+#include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSettingsCommands.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
@@ -136,6 +137,9 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
     auto current_tab = [window_pointer]() -> Tab* {
         return window_pointer ? window_pointer->current_tab() : nullptr;
     };
+    auto front_tab = [window_pointer]() -> Tab* {
+        return window_pointer ? window_pointer->front_tab() : nullptr;
+    };
     auto sidebar_is_active = [window_pointer] { return window_pointer && window_pointer->elytra_sidebar().is_active(); };
     auto spaces_are_active = [window_pointer] { return window_pointer && window_pointer->elytra_spaces().is_active(); };
 
@@ -144,13 +148,36 @@ void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserW
         .title = "Copy URL"_string,
         .keywords = keywords(Array { "copy"sv, "link"sv, "address"sv }),
         .shortcut = {},
-        .enabled = [current_tab] {
-            auto* tab = current_tab();
+        .enabled = [front_tab] {
+            auto* tab = front_tab();
             return tab && !tab->url().serialize().is_empty() && !tab->url_is_hidden(); },
-        .run = [current_tab] {
-            if (auto* tab = current_tab())
+        .run = [front_tab] {
+            if (auto* tab = front_tab())
                 QGuiApplication::clipboard()->setText(qstring_from_ak_string(MUST(String::from_byte_string(WebView::url_text_to_copy(tab->url()))))); },
     });
+
+    if (window.elytra_peek().shown_tab()) {
+        registry.add({
+            .id = "open-peek-as-tab"_string,
+            .title = "Open Peek as Tab"_string,
+            .keywords = keywords(Array { "peek"sv, "tab"sv, "keep"sv }),
+            .shortcut = ak_string_from_qstring(ElytraPeek::open_as_tab_shortcut().toString(QKeySequence::NativeText)),
+            .enabled = [window_pointer] { return window_pointer && window_pointer->elytra_peek().shown_tab(); },
+            .run = [window_pointer] {
+                if (window_pointer)
+                    window_pointer->elytra_peek().open_shown_as_tab(); },
+        });
+        registry.add({
+            .id = "close-peek"_string,
+            .title = "Close Peek"_string,
+            .keywords = keywords(Array { "peek"sv, "dismiss"sv }),
+            .shortcut = {},
+            .enabled = [window_pointer] { return window_pointer && window_pointer->elytra_peek().shown_tab(); },
+            .run = [window_pointer] {
+                if (window_pointer)
+                    window_pointer->elytra_peek().request_close_shown(); },
+        });
+    }
 
     auto* tab = window.current_tab();
     auto is_favorite = tab && window.elytra_sidebar().tab_is_favorite(*tab);
