@@ -43,7 +43,7 @@ public:
         NewTab,
         // Return loads the page in the tab whose address the bar shows.
         EditLocation,
-        // Only the window's tabs.
+        // Only the window's tabs, and those closed recently.
         SearchTabs,
     };
 
@@ -81,6 +81,8 @@ private:
     void complete_selected();
     void update_accessible_description();
     Vector<WebView::ElytraCommandBarTab> tab_candidates();
+    Vector<WebView::ElytraCommandBarClosedTab> closed_tab_candidates() const;
+    Vector<WebView::ElytraCommandBarResult> suggested_results(ReadonlySpan<WebView::ElytraCommandBarTab>) const;
     void switch_to_tab(Tab&);
     void load_text(QString const&);
     void run_command(String const& id);
@@ -121,6 +123,8 @@ ElytraCommandBarRowLayout lay_out_elytra_command_bar_row(QRect const& room, QStr
 // In the Elytra layout, Ctrl/Cmd+T opens the Command Bar, and New Tab, for a blank tab, moves to Ctrl/Cmd+Alt+N.
 QAction* create_elytra_command_bar_action(QObject& parent);
 void update_elytra_command_bar_actions(QAction& command_bar_action, QAction& new_tab_action);
+// The sidebar's New Tab row opens the Command Bar in the Elytra layout too.
+void update_elytra_new_tab_button(BrowserWindow&);
 // Open Location… (Ctrl/Cmd+L) and Search Tabs… open the Command Bar in the Elytra layout. Return whether they did.
 bool open_elytra_command_bar_for_location();
 bool open_elytra_command_bar_for_tabs();
@@ -128,5 +132,8 @@ bool open_elytra_command_bar_for_tabs();
 // Hook for a tab. In the Elytra layout, the address field in the sidebar shows the address, and a click on it opens the
 // Command Bar. Returns whether the bar took the event.
 bool elytra_command_bar_takes_location_edit_event(Tab&, QEvent&);
+// Hook for a tab. In the Elytra layout, giving the address field the keyboard, as for a new blank tab, opens the Command
+// Bar on the tab's address instead. Returns whether it did, or will once the window is active.
+bool open_elytra_command_bar_for_location_editor(Tab&);
 
 }

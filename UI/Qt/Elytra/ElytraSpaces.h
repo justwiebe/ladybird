@@ -67,6 +67,8 @@ public:
     bool tab_is_hidden(Tab const&) const;
     Vector<Tab*> hidden_tabs() const;
     void move_tab_to_space(Tab&, WebView::SidebarSpaceId);
+    // The tabs that were selected in the window, the last one first. This is kept in memory only.
+    Vector<Tab*> recently_used_tabs() const;
 
     enum class Confirm : u8 {
         No,
@@ -122,6 +124,7 @@ private:
     HashMap<Tab const*, WebView::SidebarSpaceId> m_tab_spaces;
     Vector<QPointer<Tab>> m_hidden_tabs;
     HashMap<WebView::SidebarSpaceId, QPointer<Tab>> m_last_active_tabs;
+    Vector<QPointer<Tab>> m_recently_used_tabs;
 
     // A two-finger swipe across the sidebar goes to the next or the previous space, once per swipe.
     qreal m_swipe_distance { 0 };

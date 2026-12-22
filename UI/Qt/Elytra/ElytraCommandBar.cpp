@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibURL/Parser.h>
+#include <LibWebView/HistoryStore.h>
 #include <LibWebView/SidebarStore.h>
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
@@ -25,6 +27,7 @@
 #include <UI/Qt/WebContentView.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QFontMetricsF>
 #include <QFrame>
 #include <QKeyEvent>
@@ -34,7 +37,9 @@
 #include <QPainterPath>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTimer>
 #include <QVBoxLayout>
+#include <QWindow>
 #include <QtMath>
 
 namespace Ladybird {
@@ -57,6 +62,12 @@ static constexpr int LIST_MAX_HEIGHT = 9 * ROW_HEIGHT;
 static constexpr size_t RESULT_LIMIT = 8;
 static constexpr size_t TAB_RESULT_LIMIT = 200;
 static constexpr size_t SUGGESTION_LIMIT = 8;
+static constexpr size_t CLOSED_TAB_LIMIT = 10;
+// The pages of the browsing history, the last visited first, that the sites suggested for an empty field come from.
+static constexpr size_t SUGGESTED_HISTORY_LIMIT = 200;
+static constexpr int HEADING_HEIGHT = 28;
+// A window that takes longer than this to be activated doesn't open the bar any more.
+static constexpr int WINDOW_ACTIVATION_TIMEOUT_MS = 3000;
 
 // NB: A text's width is rarely a whole number of pixels, and a text elides once it's a fraction of one too wide, so the
 //     width is rounded up. QFontMetrics rounds it to the nearest pixel, which leaves half of the texts too little room.
@@ -99,6 +110,8 @@ struct ElytraCommandBarRow {
     QString detail;
     QString trailing;
     bool is_command { false };
+    // The title of the section that the row starts, which shows above it.
+    QString heading;
 };
 
 // The rows of results, painted like the address field's suggestions. The pointer highlights a row as it moves over it,
@@ -122,7 +135,15 @@ public:
     {
         m_rows = AK::move(rows);
         m_selected = selected;
-        setFixedHeight(static_cast<int>(m_rows.size()) * ROW_HEIGHT);
+        m_row_tops.clear();
+        auto height = 0;
+        for (auto const& row : m_rows) {
+            if (!row.heading.isEmpty())
+                height += HEADING_HEIGHT;
+            m_row_tops.append(height);
+            height += ROW_HEIGHT;
+        }
+        setFixedHeight(height);
         update();
     }
 
@@ -134,7 +155,7 @@ public:
 
     Optional<size_t> selected() const { return m_selected; }
     size_t row_count() const { return m_rows.size(); }
-    QRect row_rect(size_t row) const { return { 0, static_cast<int>(row) * ROW_HEIGHT, width(), ROW_HEIGHT }; }
+    QRect row_rect(size_t row) const { return { 0, m_row_tops[row], width(), ROW_HEIGHT }; }
 
 private:
     virtual void paintEvent(QPaintEvent*) override
@@ -151,6 +172,12 @@ private:
         for (size_t index = 0; index < m_rows.size(); ++index) {
             auto const& row = m_rows[index];
             auto rect = row_rect(index);
+
+            if (!row.heading.isEmpty()) {
+                painter.setFont(detail_font);
+                painter.setPen(panel.muted);
+                painter.drawText(QRect(ROW_HORIZONTAL_PADDING, rect.top() - HEADING_HEIGHT, rect.width() - (2 * ROW_HORIZONTAL_PADDING), HEADING_HEIGHT), Qt::AlignVCenter | Qt::AlignLeft, row.heading);
+            }
 
             if (m_selected == index) {
                 QPainterPath path;
@@ -190,10 +217,11 @@ private:
     {
         if (!rect().contains(position))
             return {};
-        auto row = static_cast<size_t>(position.y() / ROW_HEIGHT);
-        if (row >= m_rows.size())
-            return {};
-        return row;
+        for (size_t row = 0; row < m_rows.size(); ++row) {
+            if (row_rect(row).contains(position))
+                return row;
+        }
+        return {};
     }
 
     virtual void mouseMoveEvent(QMouseEvent* event) override
@@ -211,6 +239,7 @@ private:
     }
 
     Vector<ElytraCommandBarRow> m_rows;
+    Vector<int> m_row_tops;
     Optional<size_t> m_selected;
 };
 
@@ -225,6 +254,7 @@ bool ElytraCommandBar::is_available_in(BrowserWindow const& window)
 }
 
 static constexpr auto COMMAND_BAR_OBJECT_NAME = "LadybirdElytraCommandBarPopover";
+static constexpr auto COMMAND_BAR_ACTION_OBJECT_NAME = "LadybirdElytraCommandBarAction";
 
 // NB: The bar has no meta-object of its own to look it up by, so it goes by its name.
 ElytraCommandBar* ElytraCommandBar::existing_for_window(BrowserWindow const& window)
@@ -465,6 +495,7 @@ Vector<WebView::ElytraCommandBarTab> ElytraCommandBar::tab_candidates()
         labels_spaces = Application::sidebar_store().spaces().size() > 1;
     }
 
+    auto recently_used_tabs = spaces.recently_used_tabs();
     Vector<WebView::ElytraCommandBarTab> candidates;
     for (auto* tab : tabs) {
         if (!tab || (m_purpose == Purpose::EditLocation && tab == m_location_tab))
@@ -489,14 +520,60 @@ Vector<WebView::ElytraCommandBarTab> ElytraCommandBar::tab_candidates()
             .is_loaded = tab->is_loaded(),
             .is_favorite = m_window.elytra_sidebar().tab_is_favorite(*tab),
             .is_pinned = tab->is_pinned(),
+            .is_current = tab == m_window.current_tab(),
+            .is_blank = Application::settings().is_builtin_new_tab_page(tab->url()),
+            .last_used = recently_used_tabs.find_first_index(tab).map([&](auto index) { return static_cast<u64>(recently_used_tabs.size() - index); }),
         });
     }
     return candidates;
 }
 
+// NB: A private window has a session of its own, and no history to take titles from.
+Vector<WebView::ElytraCommandBarClosedTab> ElytraCommandBar::closed_tab_candidates() const
+{
+    Vector<WebView::ElytraCommandBarClosedTab> candidates;
+    for (auto const& unit : m_window.session().recently_closed_units(CLOSED_TAB_LIMIT)) {
+        if (unit.was_window) {
+            candidates.append({
+                .id = unit.id,
+                .title = unit.tab_count == 1 ? "Window with 1 tab"_string : MUST(String::formatted("Window with {} tabs", unit.tab_count)),
+                .url = {},
+            });
+            continue;
+        }
+        auto entry = m_window.history_entry_for_url(unit.active_url);
+        candidates.append({
+            .id = unit.id,
+            .title = entry.has_value() ? entry->title.value_or({}) : String {},
+            .url = unit.active_url.serialize(),
+            .favicon_png = entry.has_value() ? entry->favicon_png : Optional<ByteBuffer> {},
+        });
+    }
+    return candidates;
+}
+
+Vector<WebView::ElytraCommandBarResult> ElytraCommandBar::suggested_results(ReadonlySpan<WebView::ElytraCommandBarTab> tabs) const
+{
+    // NB: A private window suggests nothing from the history of the others, and records none.
+    Vector<WebView::HistoryEntry> history;
+    if (m_window.is_private() == WebView::IsPrivate::No)
+        history = Application::history_store().list_entries({}, 0, SUGGESTED_HISTORY_LIMIT, { .with_favicons = false });
+
+    auto results = WebView::suggest_elytra_command_bar_results({ .tabs = tabs, .history = history, .now = UnixDateTime::now() });
+    for (auto& result : results) {
+        if (result.kind != WebView::ElytraCommandBarResultKind::History)
+            continue;
+        if (auto url = URL::Parser::basic_parse(result.text_to_load); url.has_value()) {
+            if (auto entry = m_window.history_entry_for_url(*url); entry.has_value())
+                result.favicon_png = AK::move(entry->favicon_png);
+        }
+    }
+    return results;
+}
+
 static bool is_same_result(WebView::ElytraCommandBarResult const& a, WebView::ElytraCommandBarResult const& b)
 {
-    return a.kind == b.kind && a.tab_id == b.tab_id && a.command_id == b.command_id && a.text_to_load == b.text_to_load;
+    return a.kind == b.kind && a.tab_id == b.tab_id && a.closed_tab_id == b.closed_tab_id && a.command_id == b.command_id && a.text_to_load == b.text_to_load;
 }
 
 static QString hint_of_command(WebView::ElytraCommandBarResult const& result)
@@ -515,22 +592,30 @@ void ElytraCommandBar::update_results(bool keep_selection)
     }
 
     auto tabs = tab_candidates();
-    if (m_purpose == Purpose::EditLocation && m_field->text() == m_seeded_text) {
+    auto is_suggesting = m_purpose != Purpose::SearchTabs && m_field->text().trimmed().isEmpty();
+    if (is_suggesting) {
+        m_results = suggested_results(tabs);
+    } else if (m_purpose == Purpose::EditLocation && m_field->text() == m_seeded_text) {
         m_results.clear();
     } else {
         auto text = ak_string_from_qstring(m_field->text());
+        Vector<WebView::ElytraCommandBarClosedTab> closed_tabs;
+        if (m_purpose == Purpose::SearchTabs)
+            closed_tabs = closed_tab_candidates();
         m_results = WebView::rank_elytra_command_bar_results({
             .text = text,
             .mode = m_purpose == Purpose::SearchTabs ? WebView::ElytraCommandBarMode::TabsOnly : WebView::ElytraCommandBarMode::Everything,
             .tabs = tabs,
             .commands = m_commands.ptr(),
             .suggestions = m_suggestions,
+            .closed_tabs = closed_tabs,
             .limit = m_purpose == Purpose::SearchTabs ? TAB_RESULT_LIMIT : RESULT_LIMIT,
         });
     }
 
     auto const& panel = Theme::panel();
     Vector<ElytraCommandBarRow> rows;
+    auto has_closed_tab = false;
     for (auto const& result : m_results) {
         ElytraCommandBarRow row;
         row.title = qstring_from_ak_string(result.title);
@@ -555,6 +640,11 @@ void ElytraCommandBar::update_results(bool keep_selection)
         } else {
             if (result.favicon_png.has_value() && !result.favicon_png->is_empty())
                 row.icon = favicon_from_png(result.favicon_png->bytes(), ROW_ICON_SIZE);
+            if (result.kind == WebView::ElytraCommandBarResultKind::RecentlyClosed) {
+                row.trailing = "Reopen";
+                if (!exchange(has_closed_tab, true))
+                    row.heading = "Recently Closed";
+            }
             if (result.kind == WebView::ElytraCommandBarResultKind::Search)
                 row.icon = create_chrome_icon(ChromeIcon::Search, panel.muted);
             else if (result.kind == WebView::ElytraCommandBarResultKind::Bookmark)
@@ -565,9 +655,10 @@ void ElytraCommandBar::update_results(bool keep_selection)
         rows.append(AK::move(row));
     }
 
-    // The top row is selected, unless the user picked another that is still there.
+    // The top row is selected, unless the user picked another that is still there. In a bar that edits a tab's address,
+    // Return is about that tab, so nothing is selected before something is typed.
     Optional<size_t> selected;
-    if (!m_results.is_empty())
+    if (!m_results.is_empty() && !(is_suggesting && m_purpose == Purpose::EditLocation))
         selected = 0;
     auto kept_selection = false;
     if (previously_selected.has_value()) {
@@ -632,6 +723,8 @@ void ElytraCommandBar::update_accessible_description()
     auto description = qstring_from_ak_string(result.title);
     if (result.switches_to_tab())
         description = qformatted("{}, Switch to Tab", result.title);
+    else if (result.closed_tab_id.has_value())
+        description = qformatted("{}, Reopen", result.title);
     else if (auto hint = hint_of_command(result); !hint.isEmpty())
         description = qformatted("{}, {}", description, hint);
     m_field->setAccessibleDescription(description);
@@ -664,6 +757,10 @@ void ElytraCommandBar::activate(size_t index)
     if (result.tab_id.has_value()) {
         if (auto tab = m_tabs.get(*result.tab_id).value_or(nullptr))
             switch_to_tab(*tab);
+        return;
+    }
+    if (result.closed_tab_id.has_value()) {
+        Application::the().reopen_recently_closed_tab(&m_window, *result.closed_tab_id);
         return;
     }
     if (result.command_id.has_value()) {
@@ -763,7 +860,7 @@ QAction* create_elytra_command_bar_action(QObject& parent)
         else
             Application::the().new_tab_action()->trigger();
     });
-    action->setObjectName("LadybirdElytraCommandBarAction");
+    action->setObjectName(COMMAND_BAR_ACTION_OBJECT_NAME);
     return action;
 }
 
@@ -773,6 +870,23 @@ void update_elytra_command_bar_actions(QAction& command_bar_action, QAction& new
     command_bar_action.setVisible(is_elytra_layout);
     command_bar_action.setShortcut(is_elytra_layout ? command_bar_shortcut() : QKeySequence());
     new_tab_action.setShortcut(is_elytra_layout ? blank_tab_shortcut() : command_bar_shortcut());
+
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = as_if<BrowserWindow>(widget))
+            update_elytra_new_tab_button(*window);
+    }
+}
+
+void update_elytra_new_tab_button(BrowserWindow& window)
+{
+    auto* action = Application::the().new_tab_action();
+    if (is_elytra_layout_setting()) {
+        for (auto* window_action : window.actions()) {
+            if (window_action->objectName() == QLatin1StringView(COMMAND_BAR_ACTION_OBJECT_NAME))
+                action = window_action;
+        }
+    }
+    window.tab_widget().set_new_tab_action(action);
 }
 
 static BrowserWindow* window_with_command_bar()
@@ -785,7 +899,8 @@ static BrowserWindow* window_with_command_bar()
 
 static QString editing_text_of(Tab const& tab)
 {
-    if (tab.url_is_hidden())
+    // NB: Only a loaded tab has an address field. The new tab page's address is never shown.
+    if ((tab.is_loaded() && tab.url_is_hidden()) || Application::settings().is_builtin_new_tab_page(tab.url()))
         return {};
     return qstring_from_ak_string(WebView::url_for_editing(tab.url()));
 }
@@ -825,6 +940,49 @@ bool elytra_command_bar_takes_location_edit_event(Tab& tab, QEvent& event)
         return false;
 
     ElytraCommandBar::for_window(*window).open(ElytraCommandBar::Purpose::EditLocation, editing_text_of(tab));
+    return true;
+}
+
+static void open_bar_on_address_of(BrowserWindow& window, Tab& tab)
+{
+    auto text = editing_text_of(tab);
+    // NB: A new tab's address stays out of its field until the field loses the keyboard, which it never gets here.
+    if (tab.url_is_hidden()) {
+        tab.set_url_is_hidden(false);
+        if (auto url = tab.location_edit().url(); url.has_value())
+            tab.location_edit().set_url(URL::URL { *url });
+    }
+    ElytraCommandBar::for_window(window).open(ElytraCommandBar::Purpose::EditLocation, text);
+}
+
+// NB: This is asked for by whoever would give the field the keyboard, rather than when the field gets it. Qt gives the
+//     focus back to where it was once the bar closes, which must not open the bar again, and a user who moves through
+//     the window with Tab only passes the field.
+bool open_elytra_command_bar_for_location_editor(Tab& tab)
+{
+    auto* window = as_if<BrowserWindow>(tab.window());
+    if (!window || !tab.is_loaded() || !ElytraCommandBar::is_available_in(*window) || window->current_tab() != &tab)
+        return false;
+    if (window->isActiveWindow()) {
+        open_bar_on_address_of(*window, tab);
+        return true;
+    }
+
+    // A new window isn't active yet, and a popup of a window that isn't doesn't get the keyboard.
+    static constexpr auto PENDING_OPENING_NAME = "LadybirdElytraPendingCommandBar";
+    delete window->findChild<QObject*>(PENDING_OPENING_NAME, Qt::FindDirectChildrenOnly);
+    auto* pending = new QObject(window);
+    pending->setObjectName(PENDING_OPENING_NAME);
+    QObject::connect(qApp, &QGuiApplication::focusWindowChanged, pending, [pending, window, tab = QPointer(&tab)](QWindow* focus_window) {
+        if (!focus_window || focus_window != window->windowHandle())
+            return;
+        pending->deleteLater();
+        QTimer::singleShot(0, window, [window, tab] {
+            if (tab && tab->is_loaded() && window->current_tab() == tab && window->isActiveWindow() && !QApplication::activePopupWidget())
+                open_bar_on_address_of(*window, *tab);
+        });
+    });
+    QTimer::singleShot(WINDOW_ACTIVATION_TIMEOUT_MS, pending, &QObject::deleteLater);
     return true;
 }
 

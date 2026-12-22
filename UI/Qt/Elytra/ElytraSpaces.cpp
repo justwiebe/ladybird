@@ -306,8 +306,22 @@ void ElytraSpaces::current_tab_did_change()
 {
     if (m_is_moving_tabs)
         return;
-    if (auto* tab = m_window.current_tab(); tab && m_window.tab_index(tab) >= 0)
-        m_last_active_tabs.set(m_current_space, tab);
+    auto* tab = m_window.current_tab();
+    if (!tab || m_window.tab_index(tab) < 0)
+        return;
+    m_last_active_tabs.set(m_current_space, tab);
+    m_recently_used_tabs.remove_all_matching([&](auto const& used) { return !used || used == tab; });
+    m_recently_used_tabs.prepend(tab);
+}
+
+Vector<Tab*> ElytraSpaces::recently_used_tabs() const
+{
+    Vector<Tab*> tabs;
+    for (auto const& tab : m_recently_used_tabs) {
+        if (tab)
+            tabs.append(tab);
+    }
+    return tabs;
 }
 
 // The window learns which space it shows, and which space each of its tabs belongs to, from the store, once its tabs are

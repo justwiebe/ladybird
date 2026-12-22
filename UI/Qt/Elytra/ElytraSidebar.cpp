@@ -10,6 +10,7 @@
 #include <LibURL/Site.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
@@ -58,6 +59,7 @@ ElytraSidebar::ElytraSidebar(BrowserWindow& window)
     };
     // NB: The window gets its tabs after it's made, and then shows the sidebar's items among them.
     QTimer::singleShot(0, this, [this] {
+        update_elytra_new_tab_button(m_window);
         sync_with_sidebar_store();
     });
 }

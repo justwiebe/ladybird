@@ -11,6 +11,7 @@
 #include <AK/AnyOf.h>
 #include <LibURL/Parser.h>
 #include <LibURL/URL.h>
+#include <LibWebView/HistoryStore.h>
 #include <LibWebView/SidebarStore.h>
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
@@ -426,7 +427,9 @@ TEST_CASE(elytra_command_bar_opens_on_ctrl_t_and_switches_to_an_open_tab)
     EXPECT(bar->isVisible());
     EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::NewTab);
     EXPECT(bar->field().text().isEmpty());
-    EXPECT(bar->results().is_empty());
+    // It suggests the other tab before anything is typed.
+    VERIFY(!bar->results().is_empty());
+    EXPECT(bar->results().first().switches_to_tab());
 
     // Typing an open tab's title finds it first, and Return switches to it rather than opening a new tab.
     type_text(bar->field(), "unicorn");
@@ -472,6 +475,8 @@ TEST_CASE(elytra_command_bar_lists_tabs_that_wait_to_load)
     auto* bar = ElytraCommandBar::existing_for_window(other_window);
     VERIFY(bar);
     EXPECT(bar->isVisible());
+    // NB: A pinned item that hasn't loaded isn't among the open tabs that are suggested.
+    EXPECT(!any_of(bar->results(), [](auto const& result) { return result.switches_to_tab(); }));
 
     type_text(bar->field(), "unicorn");
     VERIFY(!bar->results().is_empty());
@@ -581,7 +586,7 @@ TEST_CASE(elytra_command_bar_runs_commands)
     VERIFY(bar->isVisible());
     EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::SearchTabs);
     EXPECT(!bar->results().is_empty());
-    EXPECT(all_of(bar->results(), [](auto const& result) { return result.switches_to_tab(); }));
+    EXPECT(all_of(bar->results(), [](auto const& result) { return result.switches_to_tab() || result.closed_tab_id.has_value(); }));
     press_key(bar->field(), Qt::Key_Escape);
     VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
 
@@ -608,6 +613,14 @@ static void close_window_and_wait(BrowserWindow& window)
     QPointer<BrowserWindow> pointer = &window;
     window.close();
     VERIFY(QTest::qWaitFor([&] { return !pointer; }));
+}
+
+// NB: A window of an earlier test that closes late can take the activation away, and the offscreen platform doesn't give
+//     it back to a window whose popup closes.
+static void activate_window(BrowserWindow& window)
+{
+    window.activateWindow();
+    VERIFY(QTest::qWaitFor([&] { return window.isActiveWindow() && Application::the().active_window_if_any() == &window; }));
 }
 
 TEST_CASE(elytra_command_bar_switches_between_dark_and_light)
@@ -696,6 +709,151 @@ TEST_CASE(elytra_command_bar_flips_switches_and_opens_settings_sections)
         EXPECT_EQ(window.tab_count(), 2);
         VERIFY(QTest::qWaitFor([&] { return !window.current_tab()->is_loading(); }));
     }
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_command_bar_suggests_recent_tabs_and_sites)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    Application::history_store().record_visit(parse_url("https://often.example/"sv), "Often"_string);
+    auto has_site = [](ElytraCommandBar& bar) {
+        return any_of(bar.results(), [](auto const& result) { return result.text_to_load == "https://often.example/"sv; });
+    };
+
+    auto& window = new_active_window({ parse_url("data:text/html,<title>One</title>"sv), parse_url("data:text/html,<title>Two</title>"sv), parse_url("data:text/html,<title>Three</title>"sv) });
+    for (int index = 0; index < 3; ++index)
+        VERIFY(QTest::qWaitFor([&] { return window.tab_at(index)->title() == QStringList { "One", "Two", "Three" }[index]; }));
+    window.activate_tab(2);
+    window.activate_tab(0);
+    window.activate_tab(1);
+
+    auto& bar = open_command_bar(window);
+    VERIFY(bar.results().size() >= 3);
+    EXPECT_EQ(bar.results()[0].title, "One"sv);
+    EXPECT_EQ(bar.results()[1].title, "Three"sv);
+    EXPECT(has_site(bar));
+    // Clearing the field brings them back.
+    type_text(bar.field(), "x");
+    press_key(bar.field(), Qt::Key_Backspace);
+    EXPECT_EQ(bar.results()[0].title, "One"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    EXPECT_EQ(window.current_tab(), window.tab_at(0));
+    close_window_and_wait(window);
+
+    // A private window has nothing of the other windows' history, tabs or closed tabs.
+    auto& private_window = Application::the().new_window({ parse_url("data:text/html,<title>Private</title>"sv) }, Application::the().configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, WebView::IsPrivate::Yes);
+    VERIFY(QTest::qWaitFor([&] { return Application::the().active_window_if_any() == &private_window; }));
+    VERIFY(QTest::qWaitFor([&] { return private_window.current_tab()->title() == "Private"; }));
+    auto& private_bar = open_command_bar(private_window);
+    EXPECT(private_bar.results().is_empty());
+    private_bar.close_immediately();
+    Application::the().search_tabs_action()->trigger();
+    VERIFY(private_bar.isVisible());
+    EXPECT(!any_of(private_bar.results(), [](auto const& result) { return result.closed_tab_id.has_value(); }));
+    private_bar.close_immediately();
+    close_window_and_wait(private_window);
+
+    Application::history_store().remove_entry_for_url(parse_url("https://often.example/"sv));
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_command_bar_reopens_closed_tabs)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& window = new_active_window({ URL::about_blank(), parse_url("data:text/html,<title>Closed Unicorn</title>"sv) });
+    VERIFY(QTest::qWaitFor([&] { return window.tab_at(1)->title() == "Closed Unicorn"; }));
+    window.definitely_close_tab(1);
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 1; }));
+
+    Application::the().search_tabs_action()->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar && bar->isVisible());
+    type_text(bar->field(), "unicorn");
+    VERIFY(!bar->results().is_empty());
+    EXPECT(bar->results().first().closed_tab_id.has_value());
+    press_key(bar->field(), Qt::Key_Return);
+    EXPECT_EQ(window.tab_count(), 2);
+    VERIFY(QTest::qWaitFor([&] { return window.current_tab()->title() == "Closed Unicorn"; }));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_new_tab_row_opens_the_command_bar)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& window = new_active_window({ URL::about_blank() });
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    auto* button = window.findChild<QToolButton*>("LadybirdNewTabButton");
+    VERIFY(button);
+    QCoreApplication::processEvents();
+    button->click();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar && bar->isVisible());
+    EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::NewTab);
+    EXPECT_EQ(window.tab_count(), 1);
+    bar->close_immediately();
+
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_sidebar().is_active(); }));
+    activate_window(window);
+    button->click();
+    EXPECT(!bar->isVisible());
+    EXPECT_EQ(window.tab_count(), 2);
+    VERIFY(QTest::qWaitFor([&] { return window.current_tab()->url() == Application::settings().new_tab_page_url() && !window.current_tab()->is_loading(); }));
+    close_window_and_wait(window);
+}
+
+// Whoever gives the address field the keyboard opens the bar instead, once, and closing the bar doesn't open it again.
+TEST_CASE(elytra_address_field_focus_opens_the_command_bar)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& window = new_active_window({ parse_url("data:text/html,<title>Page</title>"sv) });
+    auto* page = window.current_tab();
+    VERIFY(QTest::qWaitFor([&] { return page->title() == "Page"; }));
+
+    activate_window(window);
+    page->view().setFocus();
+    page->focus_location_editor();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar && bar->isVisible());
+    EXPECT_EQ(bar->purpose(), ElytraCommandBar::Purpose::EditLocation);
+    EXPECT_EQ(bar->field().text(), qstring_from_ak_string(WebView::url_for_editing(page->url())));
+    EXPECT(!page->location_edit().hasFocus());
+    press_key(bar->field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+    QTest::qWait(100);
+    EXPECT(!bar->isVisible());
+    EXPECT(!page->location_edit().hasFocus());
+
+    activate_window(window);
+    // A new blank tab opens it empty, with nothing selected, and what is typed loads in that tab.
+    Application::the().new_tab_action()->trigger();
+    EXPECT_EQ(window.tab_count(), 2);
+    auto* blank = window.current_tab();
+    VERIFY(bar->isVisible());
+    EXPECT(bar->field().text().isEmpty());
+    EXPECT(!bar->selected_index().has_value());
+    EXPECT(!blank->url_is_hidden());
+    press_key(bar->field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+    QTest::qWait(100);
+    EXPECT(!bar->isVisible());
+    EXPECT_EQ(window.tab_count(), 2);
+
+    // In a window that isn't active, it opens once the window is.
+    blank->focus_location_editor();
+    EXPECT(!bar->isVisible());
+    activate_window(window);
+    VERIFY(QTest::qWaitFor([&] { return bar->isVisible(); }));
+    EXPECT(bar->field().text().isEmpty());
+    type_text(bar->field(), "data:text/html,<title>Typed</title>");
+    press_key(bar->field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return blank->title() == "Typed"; }));
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT(!blank->location_edit().text().isEmpty());
 
     close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);

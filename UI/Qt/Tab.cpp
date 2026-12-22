@@ -710,6 +710,9 @@ void Tab::focus_location_editor(FocusRingTransition focus_ring_transition)
     if (!is_loaded())
         return;
 
+    // Elytra: The Command Bar edits the address.
+    if (open_elytra_command_bar_for_location_editor(*this))
+        return;
     // Elytra: The field is in the sidebar, which may be hidden.
     if (m_window)
         m_window->tab_widget().elytra_chrome().reveal_hidden_sidebar();
