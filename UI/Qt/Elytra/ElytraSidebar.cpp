@@ -15,6 +15,7 @@
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/StringUtils.h>
@@ -413,6 +414,7 @@ void ElytraSidebar::sync_with_sidebar_store()
     tabs_container.tab_bar()->elytra_sections().items_changed();
     tabs_container.update_tab_layout();
     m_window.elytra_peek().update_link_policies();
+    m_window.elytra_splits().restore_from_sidebar_store();
 }
 
 void ElytraSidebar::set_tab_favorite(Tab& tab, bool favorite)
@@ -683,6 +685,7 @@ void ElytraSidebar::add_to_tab_context_menu(Tab& tab, QMenu& menu, QAction* pin_
 
     // The spaces' Move to Space follows Move to Folder.
     m_window.elytra_spaces().add_to_tab_context_menu(tab, menu, move_to_folder_menu->menuAction());
+    m_window.elytra_splits().add_to_tab_context_menu(tab, menu, move_to_new_window_action);
 
     QObject::connect(&menu, &QMenu::aboutToShow, this, [this, target_tab, move_to_new_window_action, favorite_tab_action, move_to_folder_menu, back_to_pinned_url_action, set_pinned_url_action]() {
         if (!target_tab)

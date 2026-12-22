@@ -13,6 +13,7 @@
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/PageHost.h>
 #include <UI/Qt/Popover.h>
@@ -201,7 +202,7 @@ public:
             m_owner->view().add_floating_surface(*m_scrim, WebContentView::FloatingSurfaceStay::UntilDismissed);
         keep_pointer_from_page();
         m_scrim->show();
-        m_scrim->set_corner_radius(m_tab_widget.elytra_chrome().page_corner_radius());
+        m_scrim->set_corner_radius(corner_radius_of_page());
         m_scrim->raise();
         show();
         raise();
@@ -255,6 +256,14 @@ private:
         m_followed_widgets.clear();
     }
 
+    // NB: A pane of a split is a card, also where a page alone would fill the window.
+    qreal corner_radius_of_page() const
+    {
+        if (auto* window = as_if<BrowserWindow>(m_tab_widget.window()); window && window->elytra_splits().shows_split())
+            return ElytraSplits::PANE_RADIUS;
+        return m_tab_widget.elytra_chrome().page_corner_radius();
+    }
+
     void place_over_page()
     {
         if (!m_owner)
@@ -263,7 +272,7 @@ private:
         auto page_rect = QRect(m_owner->mapTo(parentWidget(), QPoint(0, 0)), m_owner->size()) & parentWidget()->rect();
         m_scrim->setGeometry(page_rect);
         if (m_scrim->isVisible())
-            m_scrim->set_corner_radius(m_tab_widget.elytra_chrome().page_corner_radius());
+            m_scrim->set_corner_radius(corner_radius_of_page());
         auto side_room = clamp(page_rect.width() / 14, SIDE_ROOM_MINIMUM, SIDE_ROOM_MAXIMUM);
         auto top_room = clamp(page_rect.height() / 20, TOP_ROOM_MINIMUM, TOP_ROOM_MAXIMUM);
         auto width = clamp(page_rect.width() - (2 * side_room), 1, CARD_MAXIMUM_WIDTH);

@@ -1388,6 +1388,9 @@ void TabBar::paintEvent(QPaintEvent*)
             paint_hover_shape(m_hovered_tab_index);
     }
 
+    // Elytra:
+    m_elytra_sections->paint_split_rows(painter, unpinned_clip);
+
     auto previously_selected_index = m_previously_selected_tab && m_tab_widget ? m_tab_widget->index_of(m_previously_selected_tab) : -1;
     for (int index = 0; index < count(); ++index) {
         // The tab being dragged follows the cursor as the drag's image, leaving a gap where it would be dropped.
@@ -2711,7 +2714,8 @@ void TabBar::update_strip_drag(QPoint position)
 
     // Elytra:
     auto stays_in_sidebar = m_elytra_sections->keeps_dragged_tab(*dragged_tab);
-    if (!stays_in_sidebar && !m_tab_widget->tab_drop_area_contains(*this, position)) {
+    auto is_over_page = m_elytra_sections->drag_tab_over_page(*dragged_tab, position);
+    if (!stays_in_sidebar && !is_over_page && !m_tab_widget->tab_drop_area_contains(*this, position)) {
         auto card = m_tab_drag_pixmap;
         end_strip_drag();
         if (compositor_moves_dragged_windows())
@@ -2730,7 +2734,11 @@ void TabBar::update_strip_drag(QPoint position)
     else if (!m_elytra_sections->is_shown() && (!dragged_tab->is_pinned() || !pinned_tabs_are_tiles()))
         card_position.setX(card_rect.left());
     m_strip_drag_card->move(mapTo(window(), card_position) - QPoint(TAB_DRAG_IMAGE_MARGIN, TAB_DRAG_IMAGE_MARGIN));
-    update_drop_preview(position);
+    // Elytra:
+    if (is_over_page)
+        hide_drop_preview();
+    else
+        update_drop_preview(position);
 }
 
 void TabBar::end_strip_drag()
@@ -2738,6 +2746,8 @@ void TabBar::end_strip_drag()
     if (!m_strip_drag_card)
         return;
 
+    // Elytra:
+    m_elytra_sections->end_page_drag();
     delete m_strip_drag_card;
     m_strip_drag_card = nullptr;
     m_tab_drag_pixmap = {};
@@ -3425,7 +3435,8 @@ void TabBar::update_tab_button_geometry()
 
         // NB: Every row shows its close button, but for while the sidebar opens or closes, as the titles fade.
         auto is_toggling = m_tab_widget && m_tab_widget->vertical_tabs_are_toggling();
-        auto should_be_visible = index != dragged_index && has_room_for_icon && (button != close_button || !is_toggling);
+        // Elytra: A segment of a split's row only shows it while hovered.
+        auto should_be_visible = index != dragged_index && has_room_for_icon && (button != close_button || (!is_toggling && m_elytra_sections->shows_close_button(index)));
         if (button->isVisible() != should_be_visible) {
             button->setVisible(should_be_visible);
             did_update_button = true;
@@ -3870,7 +3881,8 @@ ScopeGuard<Function<void()>> TabWidget::defer_tab_updates()
 //     at every step of a window resize, for a size it would never show. It takes the window's size when it is shown.
 static void size_page_like(Tab& page, Tab const& current)
 {
-    if (page.has_had_real_size())
+    // Elytra: A pane of the split that shows has a size of its own.
+    if (page.has_had_real_size() || page.stays_shown())
         return;
     size_hidden_page_like(page, current);
     page.view().push_viewport_size();

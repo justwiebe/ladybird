@@ -54,6 +54,7 @@ class DevToolsBanner;
 class ElytraPeek;
 class ElytraSidebar;
 class ElytraSpaces;
+class ElytraSplits;
 
 // Whether a press of the left button at the position, on the widget itself, moves the widget's window.
 bool left_press_moves_window(QWidget const&, QPoint);
@@ -228,6 +229,7 @@ public:
     ElytraSidebar& elytra_sidebar() const { return *m_elytra_sidebar; }
     ElytraSpaces& elytra_spaces() const { return *m_elytra_spaces; }
     ElytraPeek& elytra_peek() const { return *m_elytra_peek; }
+    ElytraSplits& elytra_splits() const { return *m_elytra_splits; }
     // The tab whose page is in front, which the browser's commands act on: the Peek over the current tab, or else the
     // current tab.
     Tab* front_tab() const;
@@ -408,10 +410,12 @@ private:
     // Elytra:
     friend class ElytraPeek;
     friend class ElytraSidebar;
+    friend class ElytraSplits;
     Vector<Tab*> elytra_peek_tabs() const;
     ElytraPeek* m_elytra_peek { nullptr };
     ElytraSidebar* m_elytra_sidebar { nullptr };
     ElytraSpaces* m_elytra_spaces { nullptr };
+    ElytraSplits* m_elytra_splits { nullptr };
 
     void initialize_tab_buttons(Tab*);
     TabBarButton* create_tab_close_button(Tab&);

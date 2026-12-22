@@ -45,6 +45,8 @@ public:
         EditLocation,
         // Only the window's tabs, and those closed recently.
         SearchTabs,
+        // What is chosen shows in a new pane beside the current tab: one of the window's tabs, or a page in a new tab.
+        NewPane,
     };
 
     static ElytraCommandBar& for_window(BrowserWindow&);
@@ -84,11 +86,13 @@ private:
     Vector<WebView::ElytraCommandBarClosedTab> closed_tab_candidates() const;
     Vector<WebView::ElytraCommandBarResult> suggested_results(ReadonlySpan<WebView::ElytraCommandBarTab>) const;
     void switch_to_tab(Tab&);
+    QString tab_hint() const;
     void load_text(QString const&);
     void run_command(String const& id);
 
     BrowserWindow& m_window;
     Purpose m_purpose { Purpose::NewTab };
+    // The tab that the bar is about: the one whose address it edits, or the one that gets a pane beside it.
     QPointer<Tab> m_location_tab;
     QString m_seeded_text;
 

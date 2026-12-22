@@ -12,6 +12,7 @@
 #include <UI/Qt/Elytra/ElytraSidebarSections.h>
 #include <UI/Qt/Elytra/ElytraSpaceSwitcher.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/Elytra/ElytraTheme.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SystemAppearance.h>
@@ -498,6 +499,7 @@ void ElytraSpaces::hide_tab(Tab& tab)
         QObject::disconnect(&tab.view(), nullptr, &m_window, nullptr);
     if (tab.is_loaded())
         tab.view().set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
+    tab.set_stays_shown(false);
     m_window.tab_widget().take_tab(index);
     tab.setParent(m_hidden_tab_holder);
     m_hidden_tabs.append(&tab);
@@ -604,7 +606,8 @@ void ElytraSpaces::switch_to_neighboring_space(int direction)
         switch_to_space_at(static_cast<size_t>(index));
 }
 
-// A pinned item moves to the other space, with its tab in every window. A Today tab goes along alone.
+// A pinned item moves to the other space, with its tab in every window. A Today tab takes the other panes of
+// its split along.
 void ElytraSpaces::move_tab_to_space(Tab& tab, WebView::SidebarSpaceId space_id)
 {
     if (!is_active() || !store().has_space(space_id))
@@ -627,6 +630,8 @@ void ElytraSpaces::move_tab_to_space(Tab& tab, WebView::SidebarSpaceId space_id)
     if (m_tab_spaces.get(&tab) == space_id)
         return;
     assign_space(tab, space_id);
+    for (auto* pane : m_window.elytra_splits().panes_of(tab))
+        assign_space(*pane, space_id);
     show_current_space(true);
 }
 

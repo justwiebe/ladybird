@@ -7,9 +7,11 @@
 #include <AK/HashMap.h>
 #include <AK/HashTable.h>
 #include <AK/NumericLimits.h>
+#include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSidebarSections.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/Elytra/ElytraTabBarMetrics.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/StringUtils.h>
@@ -29,6 +31,8 @@ namespace Ladybird {
 static constexpr int SIDEBAR_FOLDER_INDENT = 14;
 static constexpr int SIDEBAR_DIVIDER_HEIGHT = 24;
 static constexpr int SIDEBAR_CHEVRON_SIZE = 12;
+// The gap between the segments of a split's row.
+static constexpr int SPLIT_SEGMENT_GAP = 2;
 
 static ElytraTabBarMetrics const& metrics()
 {
@@ -68,7 +72,7 @@ void ElytraSidebarSections::items_changed()
 
 bool ElytraSidebarSections::is_shown() const
 {
-    return m_store && m_tab_bar.m_tab_widget && m_tab_bar.m_tab_widget->elytra_chrome().is_elytra_layout() && m_tab_bar.tab_layout() == TabLayout::VerticalExpanded;
+    return (m_store || (window_has_splits && window_has_splits())) && m_tab_bar.m_tab_widget && m_tab_bar.m_tab_widget->elytra_chrome().is_elytra_layout() && m_tab_bar.tab_layout() == TabLayout::VerticalExpanded;
 }
 
 void ElytraSidebarSections::invalidate()
@@ -105,6 +109,9 @@ ElytraSidebarSections::Sections const& ElytraSidebarSections::sections() const
             break;
         ++sections.favorites_count;
     }
+    // NB: Without a store, the pinned tabs are all tiles, as in the other layouts.
+    if (!m_store)
+        sections.favorites_count = sections.pinned_end;
 
     HashMap<WebView::SidebarItemId, int> tab_of_item;
     for (int index = sections.favorites_count; index < sections.pinned_end; ++index) {
@@ -159,9 +166,18 @@ ElytraSidebarSections::Sections const& ElytraSidebarSections::sections() const
     }
 
     sections.divider_top = top;
-    top += SIDEBAR_DIVIDER_HEIGHT;
+    if (m_store)
+        top += SIDEBAR_DIVIDER_HEIGHT;
     sections.today_top = top;
-    top += (m_tab_bar.count() - sections.pinned_end) * row_height;
+    for (int index = sections.pinned_end; index < m_tab_bar.count(); ++index) {
+        auto const* tab = this->tab(index);
+        auto const* previous_tab = index > sections.pinned_end ? this->tab(index - 1) : nullptr;
+        if (tab && previous_tab && tabs_share_split && tabs_share_split(*previous_tab, *tab))
+            ++sections.today_rows.last().tab_count;
+        else
+            sections.today_rows.append({ .first_tab = index, .tab_count = 1 });
+    }
+    top += static_cast<int>(sections.today_rows.size()) * row_height;
     sections.content_height = top;
 
     m_sections = AK::move(sections);
@@ -186,8 +202,58 @@ Optional<QRect> ElytraSidebarSections::tab_rect(int index, TabBar::PinnedRegion 
         auto row = row_of_tab(index);
         return row.has_value() ? row_rect(*row) : QRect {};
     }
-    auto rows_top = metrics().bar_end_room + region.height;
-    return QRect { m_tab_bar.vertical_tabs_left(), rows_top + sections.today_top + ((index - sections.pinned_end) * metrics().row_height) - m_tab_bar.m_scroll_offset, m_tab_bar.vertical_bar_width(), metrics().row_height };
+    auto row_index = today_row_of_tab(index);
+    if (!row_index.has_value())
+        return QRect {};
+    auto const& row = sections.today_rows[*row_index];
+    auto rect = today_row_rect(*row_index).translated(0, region.height - m_tab_bar.pinned_region().height);
+    if (row.tab_count == 1)
+        return rect;
+    // The segments' cards share the row's, with a gap between them.
+    // NB: A tab's card is inset into its rect, so the rects of neighboring segments overlap.
+    auto card_inset = metrics().card_shape_horizontal_inset;
+    auto cards_width = rect.width() - (2 * card_inset) - ((row.tab_count - 1) * SPLIT_SEGMENT_GAP);
+    auto place = index - row.first_tab;
+    auto left_of = [&](int segment) { return (cards_width * segment / row.tab_count) + (segment * SPLIT_SEGMENT_GAP); };
+    auto width = left_of(place + 1) - SPLIT_SEGMENT_GAP - left_of(place);
+    return QRect { rect.left() + left_of(place), rect.top(), width + (2 * card_inset), rect.height() };
+}
+
+Optional<size_t> ElytraSidebarSections::today_row_of_tab(int index) const
+{
+    return sections().today_rows.find_first_index_if([&](auto const& row) {
+        return index >= row.first_tab && index < row.first_tab + row.tab_count;
+    });
+}
+
+QRect ElytraSidebarSections::today_row_rect(size_t row) const
+{
+    auto rows_top = metrics().bar_end_room + m_tab_bar.pinned_region().height;
+    return { m_tab_bar.vertical_tabs_left(), rows_top + sections().today_top + (static_cast<int>(row) * metrics().row_height) - m_tab_bar.m_scroll_offset, m_tab_bar.vertical_bar_width(), metrics().row_height };
+}
+
+bool ElytraSidebarSections::shows_close_button(int index) const
+{
+    if (!is_shown() || index == m_tab_bar.m_hovered_tab_index)
+        return true;
+    auto row = today_row_of_tab(index);
+    return !row.has_value() || sections().today_rows[*row].tab_count == 1;
+}
+
+void ElytraSidebarSections::paint_split_rows(QPainter& painter, QRect const& clip) const
+{
+    if (!is_shown())
+        return;
+    painter.save();
+    painter.setClipRect(clip);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(metrics().hover_surface(Theme::chrome_palette(m_tab_bar), 1.0));
+    auto const& rows = sections().today_rows;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (rows[i].tab_count > 1)
+            painter.drawRoundedRect(metrics().card_shape_rect_f(QRectF(today_row_rect(i))), metrics().row_radius, metrics().row_radius);
+    }
+    painter.restore();
 }
 
 Optional<int> ElytraSidebarSections::tab_index_at(QPoint position, TabBar::PinnedRegion const& region) const
@@ -195,8 +261,14 @@ Optional<int> ElytraSidebarSections::tab_index_at(QPoint position, TabBar::Pinne
     if (!is_shown())
         return {};
     for (int index = region.count; index < m_tab_bar.count(); ++index) {
-        if (m_tab_bar.visual_tab_rect(index).contains(position))
-            return index;
+        auto rect = m_tab_bar.visual_tab_rect(index);
+        if (!rect.contains(position))
+            continue;
+        // NB: The segments of a split's row overlap, and part in the middle of that.
+        auto next = index >= sections().pinned_end && index + 1 < m_tab_bar.count() ? m_tab_bar.visual_tab_rect(index + 1) : QRect {};
+        if (next.contains(position) && position.x() > (rect.right() + next.left()) / 2)
+            continue;
+        return index;
     }
     return -1;
 }
@@ -245,14 +317,14 @@ QRect ElytraSidebarSections::row_rect(Row const& row) const
 QRect ElytraSidebarSections::divider_rect() const
 {
     auto rows_top = metrics().bar_end_room + m_tab_bar.pinned_region().height;
-    return { m_tab_bar.vertical_tabs_left(), rows_top + sections().divider_top - m_tab_bar.m_scroll_offset, m_tab_bar.vertical_bar_width(), SIDEBAR_DIVIDER_HEIGHT };
+    return { m_tab_bar.vertical_tabs_left(), rows_top + sections().divider_top - m_tab_bar.m_scroll_offset, m_tab_bar.vertical_bar_width(), m_store ? SIDEBAR_DIVIDER_HEIGHT : 0 };
 }
 
 // The Clear button sits at the divider's end, while there are tabs for it to close.
 QRect ElytraSidebarSections::clear_button_rect() const
 {
     auto const& sections = this->sections();
-    if (m_tab_bar.count() == sections.pinned_end)
+    if (!m_store || m_tab_bar.count() == sections.pinned_end)
         return {};
     auto divider = metrics().card_shape_rect(divider_rect());
     auto text_width = QFontMetrics(ChromeStyle::chrome_title_font()).horizontalAdvance(QStringLiteral("Clear"));
@@ -310,9 +382,10 @@ Optional<SidebarDropTarget> ElytraSidebarSections::drop_target_at(QPoint positio
     auto y = position.y();
 
     // Over the Favorites' tiles, the tab goes before the nearest one, or after the last.
-    if (!incoming && region.count > 0) {
+    // NB: Without a store, a drag never moves a tab across the boundary between the pinned and unpinned tabs.
+    if (!incoming && region.count > 0 && (m_store || m_tab_bar.dragging_pinned_tab())) {
         auto grid_top = metrics().bar_end_room - (region.scrolls ? m_tab_bar.m_scroll_offset : 0);
-        if (y < grid_top + region.height - (metrics().pinned_tabs_separator_height / 2)) {
+        if (!m_store || y < grid_top + region.height - (metrics().pinned_tabs_separator_height / 2)) {
             size_t best_slot = 0;
             auto best_distance = NumericLimits<int>::max();
             for (int slot = 0; slot <= region.count; ++slot) {
@@ -334,7 +407,7 @@ Optional<SidebarDropTarget> ElytraSidebarSections::drop_target_at(QPoint positio
         return siblings.find_first_index(row.item_id).value_or(siblings.size());
     };
 
-    if (!incoming) {
+    if (!incoming && m_store) {
         for (auto const& row : sections.pinned_rows) {
             auto rect = row_rect(row);
             if (y < rect.top() || y > rect.bottom())
@@ -363,10 +436,12 @@ Optional<SidebarDropTarget> ElytraSidebarSections::drop_target_at(QPoint positio
         }
     }
 
-    auto today_count = m_tab_bar.count() - sections.pinned_end;
+    // A tab lands between the rows, so never among the panes of a split.
     auto today_top = divider_rect().bottom() + 1;
-    auto slot = clamp((y - today_top + (row_height / 2)) / row_height, 0, today_count);
-    return SidebarDropTarget { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = static_cast<size_t>(slot) };
+    auto row_count = static_cast<int>(sections.today_rows.size());
+    auto slot = clamp((y - today_top + (row_height / 2)) / row_height, 0, row_count);
+    auto tab_index = slot < row_count ? sections.today_rows[slot].first_tab : m_tab_bar.count();
+    return SidebarDropTarget { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = static_cast<size_t>(tab_index - sections.pinned_end) };
 }
 
 // Folders, the divider and its Clear button, the back arrow of a pinned tab off its site, and where a dragged tab lands.
@@ -427,12 +502,15 @@ void ElytraSidebarSections::paint(QPainter& painter, QRect const& clip)
     }
 
     // The divider parts the pinned items from Today's tabs, and makes room for the Clear button at its end.
-    auto divider = metrics().card_shape_rect(divider_rect());
+    // NB: Without a store, a line parts the tiles of the pinned tabs from the others, as in the other layouts.
+    auto separator_height = metrics().pinned_tabs_separator_height;
+    auto divider = metrics().card_shape_rect(m_store ? divider_rect() : QRect { m_tab_bar.vertical_tabs_left(), divider_rect().top() - separator_height, m_tab_bar.vertical_bar_width(), separator_height });
     auto clear_button = clear_button_rect();
     auto separator_inset = metrics().pinned_tabs_separator_inset;
     auto line_right = clear_button.isEmpty() ? divider.right() - separator_inset : clear_button.left() - metrics().content_button_gap;
     QRect line { divider.left() + separator_inset, divider.center().y(), max(0, line_right - divider.left() - separator_inset), 1 };
-    painter.fillRect(line, ChromeStyle::chrome_separator(palette));
+    if (m_store || sections.pinned_end > 0)
+        painter.fillRect(line, ChromeStyle::chrome_separator(palette));
     if (!clear_button.isEmpty()) {
         painter.save();
         painter.setOpacity(title_opacity);
@@ -474,7 +552,8 @@ void ElytraSidebarSections::paint_drop_marker(QPainter& painter)
         marker = { x - 1, tile.top() + 4, 2, tile.height() - 8 };
     } else if (target.section == SidebarDropTarget::Section::Today) {
         auto today_top = divider_rect().bottom() + 1;
-        marker = { left + card_inset, today_top + (static_cast<int>(target.index) * metrics().row_height) - 1, width - (2 * card_inset), 2 };
+        auto row = today_row_of_tab(sections.pinned_end + static_cast<int>(target.index)).value_or(sections.today_rows.size());
+        marker = { left + card_inset, today_top + (static_cast<int>(row) * metrics().row_height) - 1, width - (2 * card_inset), 2 };
     } else {
         // Before the row of the item now at the index, or after the last row of the location.
         Optional<int> y;
@@ -604,15 +683,60 @@ void ElytraSidebarSections::update_hover(QPoint position)
 // The tab lands where it was dropped, which the window carries out.
 bool ElytraSidebarSections::handle_drop(QMouseEvent& event)
 {
-    if (!m_tab_bar.m_strip_drag_card || event.button() != Qt::LeftButton || !is_shown())
+    if (!m_tab_bar.m_strip_drag_card || event.button() != Qt::LeftButton)
         return false;
     QPointer<Tab> dragged_tab = TabBar::dragged_tab();
+    if (dragged_tab && drag_tab_over_page(*dragged_tab, event.pos())) {
+        m_tab_bar.end_strip_drag();
+        m_tab_bar.clear_drop_preview();
+        event.accept();
+        auto global_position = m_tab_bar.mapToGlobal(event.pos());
+        // Away from the page's edges, the tab gets a window of its own, as elsewhere outside the sidebar.
+        auto& window = *as_if<BrowserWindow>(m_tab_bar.window());
+        if (!splits()->drop_on_page(*dragged_tab, global_position) && window.tab_count() > 1)
+            window.detach_tab_to_new_window(window.tab_index(dragged_tab), global_position);
+        return true;
+    }
+    if (!is_shown())
+        return false;
     auto target = drop_target_at(event.pos(), false);
     m_tab_bar.end_strip_drag();
     m_tab_bar.clear_drop_preview();
-    if (dragged_tab && target.has_value() && on_tab_dropped)
+    if (dragged_tab && target.has_value() && !reorders_tabs_itself(*dragged_tab, *target) && on_tab_dropped)
         on_tab_dropped(*dragged_tab, *target);
     event.accept();
+    return true;
+}
+
+ElytraSplits* ElytraSidebarSections::splits() const
+{
+    auto* window = as_if<BrowserWindow>(m_tab_bar.window());
+    return window ? &window->elytra_splits() : nullptr;
+}
+
+bool ElytraSidebarSections::drag_tab_over_page(Tab& tab, QPoint position)
+{
+    auto* splits = this->splits();
+    return splits && splits->update_page_drag(tab, m_tab_bar.mapToGlobal(position), m_tab_bar.m_tab_drag_pixmap, m_tab_bar.tab_drag_hot_spot());
+}
+
+void ElytraSidebarSections::end_page_drag()
+{
+    if (auto* splits = this->splits())
+        splits->end_page_drag();
+}
+
+// NB: Without a store, a drop only changes the order of the tabs.
+bool ElytraSidebarSections::reorders_tabs_itself(Tab const& tab, SidebarDropTarget const& target)
+{
+    auto* window = m_store ? nullptr : as_if<BrowserWindow>(m_tab_bar.window());
+    if (!window)
+        return false;
+    auto from = window->tab_index(const_cast<Tab*>(&tab));
+    auto to = static_cast<int>(target.index) + (target.section == SidebarDropTarget::Section::Today ? sections().pinned_end : 0);
+    // NB: The index counts the tab in its old place.
+    if (from >= 0)
+        window->move_tab(from, to > from ? to - 1 : to);
     return true;
 }
 

@@ -9,5 +9,6 @@ target_sources(ladybird_impl PRIVATE
     Elytra/ElytraSidebarSections.cpp
     Elytra/ElytraSpaceSwitcher.cpp
     Elytra/ElytraSpaces.cpp
+    Elytra/ElytraSplits.cpp
     Elytra/ElytraTheme.cpp
 )

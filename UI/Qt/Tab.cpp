@@ -28,6 +28,7 @@
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
@@ -386,7 +387,9 @@ void Tab::initialize(Optional<u64> hub_view_id)
 
     view().on_title_change = [this](auto const& title) {
         auto new_title = qstring_from_utf16_string(title);
-        if (!m_is_loading && !m_title.isEmpty() && new_title != m_title && m_window->current_tab() != this)
+        if (!m_is_loading && !m_title.isEmpty() && new_title != m_title && m_window->current_tab() != this
+            // Elytra: The other panes of the current tab's split show too.
+            && !m_window->elytra_splits().shows_page_of(*this))
             m_needs_attention = true;
         m_title = AK::move(new_title);
         update_tab_title();
@@ -1007,6 +1010,13 @@ void Tab::resizeEvent(QResizeEvent* event)
 
     if (!m_hover_text.isEmpty())
         update_hover_label();
+}
+
+// Elytra:
+void Tab::setVisible(bool visible)
+{
+    if (visible || !m_stays_shown)
+        QWidget::setVisible(visible);
 }
 
 void Tab::hideEvent(QHideEvent* event)

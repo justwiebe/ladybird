@@ -445,6 +445,7 @@ private:
     bool vertical_tabs_effectively_expanded() const;
     // Elytra:
     friend class ElytraSidebarChrome;
+    friend class ElytraSplits;
     bool cursor_is_over_vertical_tabs() const;
     bool vertical_tabs_are_on_right() const;
     bool window_controls_are_on_left() const;

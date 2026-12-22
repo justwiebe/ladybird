@@ -165,7 +165,8 @@ public:
     bool is_in_report_review() const { return m_report_review_navigation_listener.has_value(); }
     // Whether the UI lets the tab be discarded, as a tab that reviews a report would lose the report, which only its page
     // holds, and one with an unfinished edit of its address would lose the edit.
-    bool may_be_discarded() const { return is_loaded() && !m_is_pinned && !is_in_report_review() && !location_edit_with_parked_editing() && m_session_tab_id.has_value(); }
+    // Elytra: The page of a pane that shows is in use, too.
+    bool may_be_discarded() const { return is_loaded() && !m_stays_shown && !m_is_pinned && !is_in_report_review() && !location_edit_with_parked_editing() && m_session_tab_id.has_value(); }
     // Another tab stands in for one that was discarded, and takes its place wherever this tab refers to it.
     void did_replace_tab(Tab const& old_tab, Tab& new_tab);
 
@@ -177,6 +178,10 @@ public:
     //         it. ElytraSidebar binds tabs to items.
     Optional<WebView::SidebarItemId> sidebar_item_id() const { return m_sidebar_item_id; }
     void set_sidebar_item_id(Optional<WebView::SidebarItemId> id) { m_sidebar_item_id = id; }
+    // The stack of pages hides every tab but the current one. A pane of the split that shows stays shown.
+    bool stays_shown() const { return m_stays_shown; }
+    void set_stays_shown(bool stays_shown) { m_stays_shown = stays_shown; }
+    virtual void setVisible(bool visible) override;
 
     bool url_is_hidden() const { return m_location_edit->url_is_hidden(); }
     void set_url_is_hidden(bool url_is_hidden) { m_location_edit->set_url_is_hidden(url_is_hidden); }
@@ -302,6 +307,7 @@ private:
     bool m_is_pinned { false };
     // Elytra:
     Optional<WebView::SidebarItemId> m_sidebar_item_id;
+    bool m_stays_shown { false };
 
     Optional<SessionTabId> m_session_tab_id;
     Optional<DeferredTab> m_deferred_tab;

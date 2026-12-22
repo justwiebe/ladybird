@@ -23,6 +23,7 @@ class QPainter;
 
 namespace Ladybird {
 
+class ElytraSplits;
 class Tab;
 
 // Where a tab dragged within the Elytra layout's sidebar lands: among the Favorites, among the pinned items at their
@@ -60,6 +61,8 @@ public:
     // The store or the tabs' items changed.
     void items_changed();
     bool is_shown() const;
+    // Where the tab's tile, row, or segment of a split's row is in the tab bar.
+    QRect rect_of_tab(int index) const { return m_tab_bar.visual_tab_rect(index); }
 
     Function<void(Tab&, SidebarDropTarget)> on_tab_dropped;
     Function<void(WebView::SidebarItemId)> on_folder_toggled;
@@ -69,6 +72,10 @@ public:
     Function<void(Tab&)> on_back_to_pinned_url;
     // Whether a pinned tab has left the site it was pinned at, so that its row offers to go back.
     Function<bool(Tab const&)> tab_is_away_from_pinned_site;
+    // The panes of a split are next to each other in the strip, and share a row.
+    Function<bool(Tab const&, Tab const&)> tabs_share_split;
+    // NB: A private window has no store, and shows its sections only while it has a split to show a row for.
+    Function<bool()> window_has_splits;
 
     // Hooks for the tab bar. Each does nothing, or answers nothing, unless the sections are shown.
     void invalidate();
@@ -80,10 +87,17 @@ public:
     bool ensure_tab_visible(int index, TabBar::PinnedRegion const&);
     Optional<ToolTipContent> tooltip_at(int hovered_tab, QPoint) const;
     void paint(QPainter&, QRect const& clip);
+    // The cards of the splits' rows, which lie under their segments.
+    void paint_split_rows(QPainter&, QRect const& clip) const;
+    // A segment of a split's row is narrow, so it only shows its close button while it is hovered.
+    bool shows_close_button(int index) const;
     bool handle_context_menu(QContextMenuEvent const&);
     bool handle_press(QMouseEvent&);
     void update_hover(QPoint);
     bool handle_drop(QMouseEvent&);
+    // A tab dragged over the page can open beside it (see ElytraSplits). Returns whether it is over the page.
+    bool drag_tab_over_page(Tab&, QPoint);
+    void end_page_drag();
     Optional<int> drop_slot_at(QPoint) const;
     bool update_drop_preview(QPoint);
     void hide_drop_marker();
@@ -109,17 +123,25 @@ private:
     };
     // The Favorites' tiles, which the pinned region holds, then one row for each pinned tab and folder that shows, the
     // divider, and the Today tabs. The tops are where they are before scrolling.
+    struct TodayRow {
+        int first_tab { 0 };
+        int tab_count { 1 };
+    };
     struct Sections {
         int favorites_count { 0 };
         int pinned_end { 0 };
         Vector<Row> pinned_rows;
         int divider_top { 0 };
         int today_top { 0 };
+        Vector<TodayRow> today_rows;
         int content_height { 0 };
     };
 
     Sections const& sections() const;
     Optional<Row const&> row_of_tab(int index) const;
+    Optional<size_t> today_row_of_tab(int index) const;
+    QRect today_row_rect(size_t row) const;
+    bool reorders_tabs_itself(Tab const&, SidebarDropTarget const&);
     QRect row_rect(Row const&) const;
     QRect divider_rect() const;
     QRect clear_button_rect() const;
@@ -128,6 +150,7 @@ private:
     Optional<SidebarDropTarget> drop_target_at(QPoint, bool incoming) const;
     void paint_drop_marker(QPainter&);
     Tab* tab(int index) const;
+    ElytraSplits* splits() const;
 
     TabBar& m_tab_bar;
     WebView::SidebarStore const* m_store { nullptr };

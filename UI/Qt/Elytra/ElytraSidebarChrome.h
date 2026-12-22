@@ -12,6 +12,7 @@
 #include <QColor>
 #include <QObject>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
 
 class QBoxLayout;
@@ -22,6 +23,7 @@ namespace Ladybird {
 
 class ElytraEdgeWatcher;
 class ElytraSidebarShadow;
+class ElytraSplits;
 class TabWidget;
 
 // The Elytra layout's parts of the tab widget's chrome. The page is an inset card with rounded corners, and the
@@ -42,6 +44,8 @@ public:
     // the tab widget, it is the layout that they make.
     bool is_elytra_layout() const;
     bool sidebar_is_hidden() const;
+    // The window's splits show several pages in place of the page card.
+    void set_splits(ElytraSplits&);
     // Brings the hidden sidebar out over the page, as for its address field to take the keyboard.
     void reveal_hidden_sidebar();
 
@@ -82,6 +86,7 @@ private:
     void pointer_moved_while_sidebar_is_hidden(QPoint global_position);
 
     TabWidget& m_tab_widget;
+    QPointer<ElytraSplits> m_splits;
     // While the sidebar is hidden, the pointer at the window's edge slides it out over the page.
     ElytraEdgeWatcher* m_edge_watcher { nullptr };
     ElytraSidebarShadow* m_shadow { nullptr };

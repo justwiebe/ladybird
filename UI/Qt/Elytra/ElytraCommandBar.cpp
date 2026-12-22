@@ -16,6 +16,7 @@
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/Menu.h>
@@ -385,12 +386,15 @@ void ElytraCommandBar::changeEvent(QEvent* event)
 void ElytraCommandBar::open(Purpose purpose, QString const& text)
 {
     m_purpose = purpose;
-    m_location_tab = purpose == Purpose::EditLocation ? m_window.front_tab() : nullptr;
+    if (purpose == Purpose::EditLocation)
+        m_location_tab = m_window.front_tab();
+    else
+        m_location_tab = purpose == Purpose::NewPane ? m_window.current_tab() : nullptr;
     m_seeded_text = purpose == Purpose::EditLocation ? text : QString {};
     m_selection_is_explicit = false;
 
     m_commands = make<WebView::ElytraCommandRegistry>();
-    if (purpose != Purpose::SearchTabs)
+    if (purpose != Purpose::SearchTabs && purpose != Purpose::NewPane)
         populate_elytra_commands(*m_commands, m_window, *this);
 
     m_suggestion_provider->cancel();
@@ -406,6 +410,9 @@ void ElytraCommandBar::open(Purpose purpose, QString const& text)
         break;
     case Purpose::SearchTabs:
         m_field->setPlaceholderText("Search tabs");
+        break;
+    case Purpose::NewPane:
+        m_field->setPlaceholderText("Choose a tab or a page to show beside this one");
         break;
     }
 
@@ -499,6 +506,8 @@ Vector<WebView::ElytraCommandBarTab> ElytraCommandBar::tab_candidates()
     Vector<WebView::ElytraCommandBarTab> candidates;
     for (auto* tab : tabs) {
         if (!tab || (m_purpose == Purpose::EditLocation && tab == m_location_tab))
+            continue;
+        if (m_purpose == Purpose::NewPane && (!m_location_tab || !m_window.elytra_splits().can_split(*m_location_tab, *tab)))
             continue;
         auto id = static_cast<u64>(reinterpret_cast<FlatPtr>(tab));
         m_tabs.set(id, tab);
@@ -627,8 +636,8 @@ void ElytraCommandBar::update_results(bool keep_selection)
             if (tab)
                 row.icon = tab->favicon_on_panel();
             auto is_loaded = tab && tab->is_loaded();
-            if (is_loaded)
-                row.trailing = "Switch to Tab";
+            if (is_loaded || m_purpose == Purpose::NewPane)
+                row.trailing = tab_hint();
             else if (result.kind == WebView::ElytraCommandBarResultKind::Favorite)
                 row.trailing = "Favorite";
             else if (result.kind == WebView::ElytraCommandBarResultKind::PinnedItem)
@@ -722,7 +731,7 @@ void ElytraCommandBar::update_accessible_description()
     auto const& result = m_results[*selected];
     auto description = qstring_from_ak_string(result.title);
     if (result.switches_to_tab())
-        description = qformatted("{}, Switch to Tab", result.title);
+        description = qformatted("{}, {}", result.title, tab_hint());
     else if (result.closed_tab_id.has_value())
         description = qformatted("{}, Reopen", result.title);
     else if (auto hint = hint_of_command(result); !hint.isEmpty())
@@ -770,8 +779,18 @@ void ElytraCommandBar::activate(size_t index)
     load_text(qstring_from_ak_string(result.text_to_load));
 }
 
+QString ElytraCommandBar::tab_hint() const
+{
+    return m_purpose == Purpose::NewPane ? "Open in Split View" : "Switch to Tab";
+}
+
 void ElytraCommandBar::switch_to_tab(Tab& tab)
 {
+    if (m_purpose == Purpose::NewPane) {
+        if (m_location_tab)
+            m_window.elytra_splits().split(*m_location_tab, tab);
+        return;
+    }
     auto& spaces = m_window.elytra_spaces();
     if (spaces.tab_is_hidden(tab)) {
         if (auto space_id = spaces.space_of(tab); space_id.has_value())
@@ -785,6 +804,11 @@ void ElytraCommandBar::load_text(QString const& text)
 {
     auto input = ak_string_from_qstring(text);
     Tab* tab = m_purpose == Purpose::EditLocation ? m_location_tab.data() : nullptr;
+    if (m_purpose == Purpose::NewPane && m_location_tab) {
+        // NB: The page beside it stays shown, as the new tab is only selected as a pane.
+        tab = &m_window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+        m_window.elytra_splits().split(*m_location_tab, *tab);
+    }
     if (!tab || !tab->is_loaded())
         tab = &m_window.create_new_tab(Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::end());
     tab->view().load_from_user_input(input.bytes_as_string_view());

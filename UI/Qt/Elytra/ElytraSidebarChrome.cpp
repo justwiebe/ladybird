@@ -7,6 +7,7 @@
 #include <UI/Qt/AllTabsPopover.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/Elytra/ElytraTabBarMetrics.h>
 #include <UI/Qt/TabBar.h>
 #include <UI/Qt/Theme.h>
@@ -307,6 +308,14 @@ void ElytraSidebarChrome::update_page_card()
     tab_widget.m_page_host->set_corner_radius(page_corner_radius());
 #endif
     tab_widget.m_page_column->update();
+    // NB: The window is still being built the first time.
+    if (m_splits)
+        m_splits->update_shown();
+}
+
+void ElytraSidebarChrome::set_splits(ElytraSplits& splits)
+{
+    m_splits = &splits;
 }
 
 // NB: Like the sidebar, the card's margin is hidden with it, and the page fills the window.
@@ -320,10 +329,15 @@ qreal ElytraSidebarChrome::page_corner_radius() const
 void ElytraSidebarChrome::paint_page_card_margin(QObject* watched, QEvent* event)
 {
     auto& tab_widget = m_tab_widget;
-    if (watched != tab_widget.m_page_column || event->type() != QEvent::Paint || !is_elytra_layout() || !tab_widget.m_tab_bar_visible)
+    if (watched != tab_widget.m_page_column || event->type() != QEvent::Paint || !is_elytra_layout())
+        return;
+    auto shows_split = m_splits && m_splits->shows_split();
+    if (!tab_widget.m_tab_bar_visible && !shows_split)
         return;
     QPainter painter(tab_widget.m_page_column);
     painter.fillRect(tab_widget.m_page_column->rect(), Theme::chrome(tab_widget).sidebar);
+    if (shows_split)
+        m_splits->paint_focus(painter, *tab_widget.m_page_column);
 }
 
 // NB: The page card's margin parts the sidebar from the page. Only the sidebar that slides out over the page has an

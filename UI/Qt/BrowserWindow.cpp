@@ -31,6 +31,7 @@
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/ExtensionPopover.h>
 #include <UI/Qt/ExtensionShortcut.h>
 #include <UI/Qt/ExtensionSidePanel.h>
@@ -538,6 +539,7 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     });
     // Elytra:
     m_elytra_spaces = new ElytraSpaces(*this);
+    m_elytra_splits = new ElytraSplits(*this);
     m_elytra_peek = new ElytraPeek(*this);
 
     if (hub_view_id.has_value()) {
@@ -855,6 +857,8 @@ void BrowserWindow::update_tabs_display()
     m_tabs_container->tab_bar()->set_horizontal_tab_min_width_preset(settings.horizontal_tab_min_width_preset);
     // Elytra:
     m_elytra_sidebar->sync_with_sidebar_store();
+    if (m_elytra_splits)
+        m_elytra_splits->did_take_up_layout();
     if (m_elytra_peek)
         m_elytra_peek->did_take_up_layout();
 }
@@ -1283,6 +1287,7 @@ void BrowserWindow::uninitialize_tab(Tab* tab)
 {
     // Elytra:
     m_elytra_peek->will_let_go_of(*tab);
+    m_elytra_splits->will_let_go_of(*tab);
     QObject::disconnect(tab, nullptr, this, nullptr);
     if (tab->is_loaded())
         QObject::disconnect(&tab->view(), nullptr, this, nullptr);
@@ -1424,13 +1429,16 @@ void BrowserWindow::set_current_tab(Tab* tab)
     // What a tab's toolbar showed belongs to that tab, so it goes away with it however another tab is selected.
     if (m_current_tab) {
         m_current_tab->close_popovers();
-        m_current_tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
+        // Elytra: The page still shows beside that of another pane of its split.
+        if (!tab || !m_elytra_splits || !m_elytra_splits->are_in_same_split(*m_current_tab, *tab))
+            m_current_tab->view().set_system_visibility_state(Web::HTML::VisibilityState::Hidden);
         m_current_tab->view().set_current_tab_of_window(false);
     }
 
     m_current_tab = tab;
     m_background_tabs_from_current_tab.clear();
-    m_tabs_container->show_page_of(tab);
+    // Elytra: A pane of a split has a page host of its own.
+    m_tabs_container->show_page_of(!m_elytra_splits || m_elytra_splits->window_shows_page_of(tab) ? tab : nullptr);
     update_extension_side_panel_header();
 
     if (m_current_tab) {
@@ -1541,6 +1549,8 @@ bool BrowserWindow::close_tab(int index, SessionStore::KeepForReopening keep_for
     }
 
     auto* tab = m_tabs_container->tab(index);
+    // Elytra:
+    m_elytra_splits->will_let_go_of(*tab);
     {
         auto batch = batch_reports_to_hub();
         m_tabs_container->remove_tab(index);
@@ -1576,8 +1586,9 @@ void BrowserWindow::discard_tab(Tab& tab)
     //     its way, or its window may have stopped keeping its history, which the Hub learns of soon after. A tab that
     //     reviews a report would lose the report, which only its page holds, and one with an unfinished edit of its
     //     address would lose the edit.
+    // Elytra: The other panes of the current tab's split show too.
     auto index = tab_index(&tab);
-    if (index < 0 || &tab == m_current_tab || tab.is_pinned() || tab.is_in_report_review() || tab.location_edit_with_parked_editing()) {
+    if (index < 0 || &tab == m_current_tab || m_elytra_splits->shows_page_of(tab) || tab.is_pinned() || tab.is_in_report_review() || tab.location_edit_with_parked_editing()) {
         tab.view().decline_discard();
         return;
     }
@@ -1614,6 +1625,8 @@ void BrowserWindow::discard_tab(Tab& tab)
         if (auto* other_tab = m_tabs_container->tab(i))
             other_tab->did_replace_tab(tab, *discarded_tab);
     }
+    // Elytra:
+    m_elytra_splits->did_replace_tab(tab, *discarded_tab);
 
     uninitialize_tab(&tab);
     {
@@ -1716,7 +1729,8 @@ int BrowserWindow::constrain_insertion_index(int index, bool pinned) const
     auto pinned_count = pinned_tab_count();
     if (pinned)
         return clamp(index, 0, pinned_count);
-    return clamp(index, pinned_count, m_tabs_container->count());
+    // Elytra: The panes of a split stay together.
+    return m_elytra_splits->insertion_index_outside_splits(clamp(index, pinned_count, m_tabs_container->count()));
 }
 
 void BrowserWindow::pin_tab(Tab& tab, Optional<int> pinned_index)
@@ -1762,7 +1776,8 @@ void BrowserWindow::pinned_state_changed(Tab& tab)
     }
     update_tab_close_button(tab);
     m_tabs_container->update_tab_layout();
-    // Elytra: The Pin Tab action names what it does.
+    // Elytra: A pinned tab leaves its split. The Pin Tab action names what it does.
+    m_elytra_splits->settle_soon();
     Application::the().update_vertical_tabs_action();
 }
 
