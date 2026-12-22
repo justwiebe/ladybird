@@ -14,11 +14,14 @@
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/SidebarStore.h>
 #include <LibWebView/URL.h>
+#include <Tests/LibWebView/PageServer.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
+#include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/FindInPageWidget.h>
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
@@ -28,6 +31,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QFontMetricsF>
+#include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -910,4 +914,541 @@ TEST_CASE(other_layouts_open_a_blank_tab_on_ctrl_t)
     EXPECT(!ElytraCommandBar::existing_for_window(window));
 
     window.close();
+}
+
+// Pages that are a link all over. A click on one that the page follows tells, in the page's title, that it was clicked.
+static Test::PageServer page_of_links_server()
+{
+    return Test::PageServer { [](StringView path) -> Test::PageResponse {
+        if (path == "/same-site"sv)
+            return { .body = "<title>Links</title><a href='/plain' style='position:fixed;inset:0'>Same site</a>"sv };
+        if (path == "/other-site"sv)
+            return { .body = "<title>Links</title><a style='position:fixed;inset:0'>Other site</a><script>document.querySelector('a').href = `http://localhost:${location.port}/plain`</script>"sv };
+        if (path == "/new-tab"sv)
+            return { .body = "<title>Links</title><a href='/plain' target='_blank' style='position:fixed;inset:0'>New tab</a>"sv };
+        if (path == "/script"sv)
+            return { .body = "<title>Links</title><body onclick='location.href = `http://localhost:${location.port}/plain`' style='position:fixed;inset:0'>"sv };
+        if (path == "/form"sv)
+            return { .body = "<title>Links</title><form method='get'><button style='position:fixed;inset:0;width:100%'>Go</button></form><script>document.forms[0].action = `http://localhost:${location.port}/plain`</script>"sv };
+        return { .body = "<title>Plain</title><body onclick='document.title = \"Clicked\"'><a href='/plain?next' style='position:fixed;inset:50% 0 0 0'>Next</a>"sv };
+    } };
+}
+
+static void click_page(Tab& tab, Qt::KeyboardModifiers modifiers = Qt::NoModifier, QPointF where = { 0.5, 0.5 })
+{
+    auto& view = tab.view();
+    QPointF position { view.width() * where.x(), view.height() * where.y() };
+    QMouseEvent press(QEvent::MouseButtonPress, position, view.mapToGlobal(position), Qt::LeftButton, Qt::LeftButton, modifiers);
+    QApplication::sendEvent(&view, &press);
+    // NB: Only a press that comes from the system gives the view the focus.
+    view.setFocus();
+    QMouseEvent release(QEvent::MouseButtonRelease, position, view.mapToGlobal(position), Qt::LeftButton, Qt::NoButton, modifiers);
+    QApplication::sendEvent(&view, &release);
+}
+
+static void wait_for_page(Tab& tab, QString const& title)
+{
+    VERIFY(QTest::qWaitFor([&] { return tab.is_loaded() && tab.title() == title && !tab.view().is_loading(); }));
+}
+
+static BrowserWindow& new_window_with_page(URL::URL const& url, WebView::IsPrivate is_private = WebView::IsPrivate::No)
+{
+    auto& window = Application::the().new_window({ url }, Application::the().configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, is_private);
+    // NB: A window of an earlier test can still be closing, and take the activation away as it goes.
+    VERIFY(QTest::qWaitFor([&] {
+        if (window.isActiveWindow() && Application::the().active_window_if_any() == &window)
+            return true;
+        window.activateWindow();
+        return false;
+    }));
+    // NB: A private window shows no pinned items.
+    if (is_private == WebView::IsPrivate::No)
+        VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    wait_for_page(*window.current_tab(), "Links");
+    return window;
+}
+
+static Tab& shift_click_into_peek(BrowserWindow& window)
+{
+    click_page(*window.current_tab(), Qt::ShiftModifier);
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_peek().shown_tab() != nullptr; }));
+    auto& peek = *window.elytra_peek().shown_tab();
+    wait_for_page(peek, "Plain");
+    return peek;
+}
+
+TEST_CASE(elytra_shift_click_opens_a_peek)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto* owner = window.current_tab();
+    auto closed_units = Application::session_store(WebView::IsPrivate::No).recently_closed_units(100).size();
+
+    QPointer<Tab> peek = &shift_click_into_peek(window);
+    EXPECT_EQ(peek->url(), server.url("127.0.0.1"sv, "/plain"sv));
+    EXPECT_EQ(owner->title(), "Links");
+
+    // The card lies over the page, which is dimmed, with room all round, and follows it.
+    auto* card = window.findChild<QWidget*>("LadybirdElytraPeek");
+    auto* scrim = window.findChild<QWidget*>("LadybirdElytraPeekScrim");
+    VERIFY(card && scrim);
+    EXPECT(card->isVisible());
+    EXPECT(scrim->isVisible());
+    auto lies_in_scrim = [&] {
+        return scrim->size() == owner->size() && scrim->geometry().adjusted(16, 16, -16, -16).contains(card->geometry());
+    };
+    EXPECT(lies_in_scrim());
+    auto old_width = card->width();
+    window.resize(window.width() + 60, window.height() + 40);
+    EXPECT(QTest::qWaitFor([&] { return lies_in_scrim() && card->width() > old_width; }));
+
+    // It has the focus, and is what the window's commands act on, but is no tab of the window or the session.
+    EXPECT(peek->view().hasFocus());
+    EXPECT_EQ(window.front_tab(), peek);
+    EXPECT_EQ(window.current_tab(), owner);
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT(window.tab_index(peek) < 0);
+    EXPECT(!peek->session_tab_id().has_value());
+    EXPECT_EQ(Application::history_store().list_entries("localhost"_string).size(), 0u);
+    EXPECT(QTest::qWaitFor([&] { return !Application::history_store().list_entries("plain"_string).is_empty(); }));
+
+    // Links in it open in it, with Shift too.
+    click_page(*peek, Qt::ShiftModifier, { 0.5, 0.75 });
+    EXPECT(QTest::qWaitFor([&] { return peek && peek->url() == server.url("127.0.0.1"sv, "/plain?next"sv); }));
+    EXPECT_EQ(window.elytra_peek().tabs().size(), 1u);
+    EXPECT_EQ(window.tab_count(), 1);
+    wait_for_page(*peek, "Plain");
+
+    // Esc closes it, once the page has left the key alone, and gives the page behind the focus back.
+    press_key(peek->view(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !peek; }));
+    EXPECT(!window.elytra_peek().shown_tab());
+    EXPECT_EQ(window.front_tab(), owner);
+    EXPECT(owner->view().hasFocus());
+    EXPECT_EQ(Application::session_store(WebView::IsPrivate::No).recently_closed_units(100).size(), closed_units);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_shift_click_on_a_new_tab_link_opens_a_peek)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/new-tab"sv));
+
+    shift_click_into_peek(window);
+    EXPECT_EQ(window.tab_count(), 1);
+    window.elytra_peek().request_close_shown();
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
+
+    // Without Shift, it opens a tab.
+    click_page(*window.current_tab());
+    EXPECT(QTest::qWaitFor([&] { return window.tab_count() == 2; }));
+    EXPECT(window.elytra_peek().tabs().is_empty());
+    wait_for_page(*window.tab_at(1), "Plain");
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_peek_closes_with_the_close_shortcut_and_the_dimmed_page)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto* owner = window.current_tab();
+
+    shift_click_into_peek(window);
+    auto* close_action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_W));
+    VERIFY(close_action);
+    close_action->trigger();
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT_EQ(window.current_tab(), owner);
+    VERIFY(QTest::qWaitFor([&] { return !window.findChild<QWidget*>("LadybirdElytraPeekScrim"); }));
+
+    shift_click_into_peek(window);
+    auto* scrim = window.findChild<QWidget*>("LadybirdElytraPeekScrim");
+    VERIFY(scrim);
+    QPointF corner { 2, 2 };
+    QMouseEvent press(QEvent::MouseButtonPress, corner, scrim->mapToGlobal(corner), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(scrim, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, corner, scrim->mapToGlobal(corner), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(scrim, &release);
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
+    EXPECT_EQ(owner->title(), "Links");
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+// Counts how often the pointer moves over a widget, unless a filter that was installed later keeps that from it.
+class PointerMoveCounter final : public QObject {
+public:
+    explicit PointerMoveCounter(QWidget& widget)
+    {
+        widget.installEventFilter(this);
+    }
+
+    size_t moves { 0 };
+    size_t leaves { 0 };
+
+private:
+    virtual bool eventFilter(QObject*, QEvent* event) override
+    {
+        if (event->type() == QEvent::MouseMove)
+            ++moves;
+        if (event->type() == QEvent::Leave)
+            ++leaves;
+        return false;
+    }
+};
+
+// macOS tells the page behind of the pointer too.
+TEST_CASE(elytra_page_behind_a_peek_ignores_the_pointer)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto& view = window.current_tab()->view();
+    PointerMoveCounter counter { view };
+    auto move_pointer = [&] {
+        QPointF position { view.width() * 0.5, view.height() * 0.5 };
+        QMouseEvent move(QEvent::MouseMove, position, view.mapToGlobal(position), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&view, &move);
+    };
+    move_pointer();
+    EXPECT_EQ(counter.moves, 1u);
+
+    // The link that opened the Peek stops being highlighted, and stays so.
+    auto leaves = counter.leaves;
+    shift_click_into_peek(window);
+    EXPECT(counter.leaves > leaves);
+    auto moves = counter.moves;
+    move_pointer();
+    EXPECT_EQ(counter.moves, moves);
+
+    window.elytra_peek().request_close_shown();
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
+    moves = counter.moves;
+    move_pointer();
+    EXPECT_EQ(counter.moves, moves + 1);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+#if defined(AK_OS_MACOS)
+// What an earlier Peek painted is still there when the next one paints.
+TEST_CASE(elytra_peek_dims_the_page_the_same_each_time)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+
+    shift_click_into_peek(window);
+    auto* scrim = window.findChild<QWidget*>("LadybirdElytraPeekScrim");
+    VERIFY(scrim);
+    QImage image(scrim->size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    scrim->render(&image, {}, {}, QWidget::DrawChildren);
+    auto first_color = image.pixelColor(2, 2);
+    EXPECT(first_color.alpha() > 0);
+    scrim->render(&image, {}, {}, QWidget::DrawChildren);
+    EXPECT_EQ(image.pixelColor(2, 2).alpha(), first_color.alpha());
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+#endif
+
+// The find bar of a Peek takes Esc before the Peek does.
+TEST_CASE(elytra_find_in_page_acts_on_the_peek)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto& peek = shift_click_into_peek(window);
+
+    Application::the().find_in_page_action()->trigger();
+    auto* bar = peek.findChild<FindInPageWidget*>();
+    VERIFY(bar && bar->isVisible());
+    EXPECT(!window.current_tab()->findChild<FindInPageWidget*>());
+    click_page(peek, Qt::NoModifier, { 0.5, 0.25 });
+    VERIFY(QTest::qWaitFor([&] { return peek.title() == "Clicked"; }));
+    press_key(peek.view(), Qt::Key_Escape);
+    EXPECT(QTest::qWaitFor([&] { return !bar->isVisible(); }));
+    EXPECT_EQ(window.elytra_peek().shown_tab(), &peek);
+
+    // Reload is the Peek's as well.
+    Application::the().reload_action()->trigger();
+    wait_for_page(peek, "Plain");
+
+    press_key(peek.view(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_peek_opens_as_a_tab_with_its_live_page)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    auto& peek = shift_click_into_peek(window);
+    click_page(peek, Qt::NoModifier, { 0.5, 0.25 });
+    VERIFY(QTest::qWaitFor([&] { return peek.title() == "Clicked"; }));
+
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Return, Qt::ControlModifier);
+    QApplication::sendEvent(&peek.view(), &press);
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 3; }));
+    EXPECT_EQ(window.tab_at(1), &peek);
+    EXPECT_EQ(window.current_tab(), &peek);
+    EXPECT(window.elytra_peek().tabs().is_empty());
+    EXPECT(peek.view().hasFocus());
+    EXPECT(peek.session_tab_id().has_value());
+    EXPECT_EQ(window.elytra_spaces().space_of(peek), window.elytra_spaces().current_space_id());
+    VERIFY(QTest::qWaitFor([&] { return !window.findChild<QWidget*>("LadybirdElytraPeek"); }));
+
+    // The page is still the one that was clicked, and it still works.
+    EXPECT_EQ(peek.title(), "Clicked");
+    EXPECT(peek.view().isVisible());
+    click_page(peek, Qt::NoModifier, { 0.5, 0.75 });
+    EXPECT(QTest::qWaitFor([&] { return peek.url() == server.url("127.0.0.1"sv, "/plain?next"sv); }));
+    wait_for_page(peek, "Plain");
+
+    // As any tab does, it now opens a Peek of its own.
+    click_page(peek, Qt::ShiftModifier, { 0.5, 0.75 });
+    EXPECT(QTest::qWaitFor([&] { return window.elytra_peek().tab_over(peek) != nullptr; }));
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().tab_over(peek)->view().is_loading(); }));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_links_from_a_pinned_tab_to_other_sites_open_a_peek)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& store = Application::sidebar_store();
+    VERIFY(store.is_empty());
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/other-site"sv));
+    auto* tab = window.current_tab();
+    window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    window.pin_tab(*tab);
+    // NB: The window tells the view of its item a little later.
+    QTest::qWait(50);
+
+    auto load = [&](StringView host, StringView path) {
+        tab->view().load(server.url(host, path));
+        VERIFY(QTest::qWaitFor([&] { return tab->url() == server.url(host, path); }));
+        wait_for_page(*tab, "Links");
+    };
+
+    click_page(*tab);
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_peek().shown_tab() != nullptr; }));
+    auto& peek = *window.elytra_peek().shown_tab();
+    wait_for_page(peek, "Plain");
+    EXPECT_EQ(peek.url(), server.url("localhost"sv, "/plain"sv));
+    EXPECT_EQ(tab->url(), server.url("127.0.0.1"sv, "/other-site"sv));
+
+    // As a tab, the page is the first of Today's.
+    window.elytra_peek().open_shown_as_tab();
+    EXPECT_EQ(window.tab_at(1), &peek);
+    EXPECT(!peek.is_pinned());
+    window.activate_tab(0);
+
+    // A link to the same site stays in the tab, and so does a page or a form that goes elsewhere by itself.
+    for (auto path : { "/same-site"sv, "/script"sv, "/form"sv }) {
+        load("127.0.0.1"sv, path);
+        click_page(*tab);
+        VERIFY(QTest::qWaitFor([&] { return tab->title() == "Plain" && !tab->view().is_loading(); }));
+        EXPECT(window.elytra_peek().tabs().is_empty());
+    }
+
+    // Away from its site, the tab follows links as any tab does.
+    load("localhost"sv, "/same-site"sv);
+    click_page(*tab);
+    wait_for_page(*tab, "Plain");
+    EXPECT(window.elytra_peek().tabs().is_empty());
+
+    window.unpin_tab(*tab);
+    EXPECT(store.is_empty());
+
+    // So does one that isn't pinned.
+    QTest::qWait(50);
+    load("127.0.0.1"sv, "/other-site"sv);
+    click_page(*tab);
+    wait_for_page(*tab, "Plain");
+    EXPECT_EQ(tab->url(), server.url("localhost"sv, "/plain"sv));
+    EXPECT(window.elytra_peek().tabs().is_empty());
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_peek_belongs_to_the_tab_it_was_opened_from)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& store = Application::sidebar_store();
+    auto personal = store.first_space_id();
+    auto work = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Harbor));
+    Application::the().sidebar_items_changed();
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto* owner = window.current_tab();
+    auto& other_tab = window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+
+    QPointer<Tab> peek = &shift_click_into_peek(window);
+    auto* card = window.findChild<QWidget*>("LadybirdElytraPeek");
+    auto* scrim = window.findChild<QWidget*>("LadybirdElytraPeekScrim");
+    VERIFY(card && scrim);
+
+    // Another tab, or another space, hides it, and coming back shows it.
+    window.activate_tab(window.tab_index(&other_tab));
+    EXPECT(!card->isVisible());
+    EXPECT(!scrim->isVisible());
+    EXPECT_EQ(window.front_tab(), &other_tab);
+    window.activate_tab(window.tab_index(owner));
+    EXPECT(card->isVisible());
+    EXPECT(scrim->isVisible());
+    EXPECT_EQ(window.front_tab(), peek);
+    window.elytra_spaces().switch_to_space(work, ElytraSpaces::Transition::None);
+    EXPECT(!card->isVisible());
+    EXPECT(window.front_tab() != peek);
+    window.elytra_spaces().switch_to_space(personal, ElytraSpaces::Transition::None);
+    window.activate_tab(window.tab_index(owner));
+    EXPECT(card->isVisible());
+    EXPECT_EQ(window.front_tab(), peek);
+    EXPECT_EQ(peek->title(), "Plain");
+
+    // It closes with its tab.
+    window.definitely_close_tab(window.tab_index(owner));
+    VERIFY(QTest::qWaitFor([&] { return !peek; }));
+    EXPECT(window.elytra_peek().tabs().is_empty());
+    EXPECT_EQ(window.front_tab(), window.current_tab());
+
+    close_window_and_wait(window);
+    for (auto id : store.tabs_in_sidebar_order())
+        store.remove_item(id);
+    MUST(store.remove_space(work));
+    Application::the().sidebar_items_changed();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_peek_closes_with_its_window_and_with_the_layout)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& session_store = Application::session_store(WebView::IsPrivate::No);
+
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    QPointer<Tab> peek = &shift_click_into_peek(window);
+    close_window_and_wait(window);
+    EXPECT(!peek);
+
+    // The window that closed has just the tab.
+    auto closed_units = session_store.recently_closed_units(1);
+    VERIFY(closed_units.size() == 1);
+    EXPECT(closed_units.first().was_window);
+    EXPECT_EQ(closed_units.first().tab_count, 1u);
+    EXPECT_EQ(closed_units.first().active_url, server.url("127.0.0.1"sv, "/same-site"sv));
+
+    auto& other_window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    peek = &shift_click_into_peek(other_window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    VERIFY(QTest::qWaitFor([&] { return !peek; }));
+    EXPECT_EQ(other_window.front_tab(), other_window.current_tab());
+
+    // The other layouts have no Peek. Shift-click does there what it always did.
+    click_page(*other_window.current_tab(), Qt::ShiftModifier);
+    wait_for_page(*other_window.current_tab(), "Plain");
+    EXPECT(other_window.elytra_peek().tabs().is_empty());
+    close_window_and_wait(other_window);
+}
+
+TEST_CASE(elytra_peek_of_a_private_window_is_private)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    Application::history_store().remove_entries_accessed_since(UnixDateTime::epoch());
+
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv), WebView::IsPrivate::Yes);
+    auto& peek = shift_click_into_peek(window);
+    EXPECT_EQ(peek.view().is_private(), WebView::IsPrivate::Yes);
+    QTest::qWait(50);
+    EXPECT(Application::history_store().list_entries("127.0.0.1"_string).is_empty());
+
+    // It joins the private window as a tab.
+    window.elytra_peek().open_shown_as_tab();
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT_EQ(window.current_tab(), &peek);
+    EXPECT_EQ(peek.title(), "Plain");
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_command_bar_acts_on_the_peek)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto* owner = window.current_tab();
+    auto has_command = [](ElytraCommandBar& bar, StringView id) {
+        return any_of(bar.results(), [&](auto const& result) { return result.command_id == id; });
+    };
+
+    auto& bar = open_command_bar(window);
+    type_text(bar.field(), "> peek");
+    EXPECT(!has_command(bar, "close-peek"sv));
+    EXPECT(!has_command(bar, "open-peek-as-tab"sv));
+    bar.close_immediately();
+
+    auto& peek = shift_click_into_peek(window);
+
+    // Ctrl/Cmd+L edits the Peek's address, and Return loads the page there.
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_L));
+    VERIFY(action);
+    action->trigger();
+    VERIFY(bar.isVisible());
+    EXPECT_EQ(bar.field().text(), qstring_from_ak_string(WebView::url_for_editing(peek.url())));
+    type_text(bar.field(), qstring_from_ak_string(server.url("127.0.0.1"sv, "/plain?typed"sv).serialize()));
+    press_key(bar.field(), Qt::Key_Return);
+    EXPECT(QTest::qWaitFor([&] { return peek.url() == server.url("127.0.0.1"sv, "/plain?typed"sv); }));
+    wait_for_page(peek, "Plain");
+    EXPECT_EQ(owner->title(), "Links");
+    EXPECT_EQ(window.tab_count(), 1);
+
+    // The bar closes before the Peek does.
+    open_command_bar(window);
+    press_key(bar.field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar.isVisible(); }));
+    EXPECT_EQ(window.elytra_peek().shown_tab(), &peek);
+
+    activate_window(window);
+    open_command_bar(window);
+    type_text(bar.field(), "> open peek as tab");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "open-peek-as-tab"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 2; }));
+    EXPECT_EQ(window.current_tab(), &peek);
+
+    activate_window(window);
+    window.activate_tab(0);
+    shift_click_into_peek(window);
+    open_command_bar(window);
+    type_text(bar.field(), "> close peek");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "close-peek"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
+    EXPECT_EQ(window.tab_count(), 2);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
