@@ -8,6 +8,8 @@
 #include <AK/AnyOf.h>
 #include <AK/CharacterTypes.h>
 #include <AK/HashMap.h>
+#include <AK/HashTable.h>
+#include <AK/Math.h>
 #include <AK/QuickSort.h>
 #include <AK/StringBuilder.h>
 #include <LibWebView/ElytraCommandBar.h>
@@ -114,6 +116,8 @@ static constexpr i32 PLACE_TIER = 3000;
 static constexpr i32 WEAK_COMMAND_TIER = 2000;
 static constexpr i32 WEB_TIER = 1000;
 static constexpr i32 QUALITY_STEP = 100;
+// The closed tabs come below every open one, in the order they closed.
+static constexpr i32 CLOSED_TAB_SCORE = -1;
 // A command named by the text ranks just above a tab that matches as well, and any other command just below.
 static constexpr i32 FAVORED_COMMAND_BONUS = 50;
 static constexpr i32 COMMAND_PENALTY = -50;
@@ -181,7 +185,26 @@ static ElytraCommandBarResult result_for_command(ElytraCommand const& command, i
         .text_to_load = {},
         .favicon_png = {},
         .shortcut = command.shortcut,
+        .state = command.state,
         .score = score,
+    };
+}
+
+static ElytraCommandBarResult result_for_closed_tab(ElytraCommandBarClosedTab const& tab)
+{
+    return {
+        .kind = ElytraCommandBarResultKind::RecentlyClosed,
+        .title = tab.title.is_empty() ? tab.url : tab.title,
+        .detail = MUST(String::from_utf8(address_text_without_scheme(tab.url))),
+        .space_name = {},
+        .completion = tab.title.is_empty() ? tab.url : tab.title,
+        .tab_id = {},
+        .closed_tab_id = tab.id,
+        .command_id = {},
+        .text_to_load = {},
+        .favicon_png = tab.favicon_png,
+        .shortcut = {},
+        .score = CLOSED_TAB_SCORE,
     };
 }
 
@@ -307,6 +330,10 @@ Vector<ElytraCommandBarResult> rank_elytra_command_bar_results(ElytraCommandBarQ
             if (auto quality = tab_match_quality(needle, tab); quality != ElytraMatchQuality::None)
                 results.append(result_for_tab(tab, quality_score(quality)));
         }
+        for (auto const& tab : query.closed_tabs) {
+            if (needle.is_empty() || elytra_match_quality(needle, tab.title) != ElytraMatchQuality::None || elytra_match_quality(needle, address_text_without_scheme(tab.url)) != ElytraMatchQuality::None)
+                results.append(result_for_closed_tab(tab));
+        }
     } else if (commands_only) {
         if (query.commands) {
             for (auto const& command : query.commands->commands()) {
@@ -405,6 +432,95 @@ Vector<ElytraCommandBarResult> rank_elytra_command_bar_results(ElytraCommandBarQ
         ranked.append(move(results[index]));
     }
     return ranked;
+}
+
+static double site_score(HistoryEntry const& entry, UnixDateTime now)
+{
+    auto days_since = [&](UnixDateTime time) { return max(0.0, static_cast<double>((now - time).to_seconds()) / 86'400.0); };
+    // NB: This is how the location bar's suggestions age the score, by half every 30 days. The last day's visits count
+    //     for more, so that a site found today shows among those visited for months.
+    auto frequency = entry.decayed_visit_score * AK::pow(0.5, days_since(entry.score_updated_at) / 30.0);
+    return frequency + (3.0 / (1.0 + days_since(entry.last_visited_time)));
+}
+
+Vector<ElytraCommandBarResult> suggest_elytra_command_bar_results(ElytraCommandBarSuggestionQuery const& query)
+{
+    Vector<ElytraCommandBarResult> results;
+
+    // The tabs the user selected come first, then those opened in the background and not looked at yet. A Favorite or a
+    // pinned item that hasn't loaded isn't open.
+    Vector<size_t> tab_order;
+    HashTable<String> open_addresses;
+    for (size_t index = 0; index < query.tabs.size(); ++index) {
+        auto const& tab = query.tabs[index];
+        open_addresses.set(elytra_comparable_address(tab.url));
+        if (tab.is_current || tab.is_blank || (tab.title.is_empty() && tab.url.is_empty()))
+            continue;
+        if (!tab.is_loaded && (tab.is_favorite || tab.is_pinned))
+            continue;
+        tab_order.append(index);
+    }
+    quick_sort(tab_order, [&](size_t a, size_t b) {
+        auto const& a_used = query.tabs[a].last_used;
+        auto const& b_used = query.tabs[b].last_used;
+        if (a_used != b_used)
+            return a_used.has_value() && (!b_used.has_value() || *a_used > *b_used);
+        return a < b;
+    });
+    for (auto index : tab_order) {
+        if (results.size() == query.tab_limit)
+            break;
+        results.append(result_for_tab(query.tabs[index], 0));
+    }
+
+    struct Site {
+        double score { 0 };
+        double best_page_score { 0 };
+        size_t best_page { 0 };
+    };
+    OrderedHashMap<String, Site> sites;
+    for (size_t index = 0; index < query.history.size(); ++index) {
+        auto const& entry = query.history[index];
+        // NB: A page that only redirected to another, or was only reloaded, has no score.
+        if (!entry.url.bytes_as_string_view().starts_with("http"sv) || entry.decayed_visit_score <= 0)
+            continue;
+        auto address = elytra_comparable_address(entry.url);
+        if (open_addresses.contains(address))
+            continue;
+        auto host = address.bytes_as_string_view().substring_view(0, address.bytes_as_string_view().find_any_of("/?"sv).value_or(address.bytes_as_string_view().length()));
+        auto score = site_score(entry, query.now);
+        auto& site = sites.ensure(MUST(String::from_utf8(host)));
+        site.score += score;
+        if (score > site.best_page_score) {
+            site.best_page_score = score;
+            site.best_page = index;
+        }
+    }
+    Vector<Site> ranked_sites;
+    for (auto const& entry : sites)
+        ranked_sites.append(entry.value);
+    quick_sort(ranked_sites, [](auto const& a, auto const& b) {
+        return a.score != b.score ? a.score > b.score : a.best_page < b.best_page;
+    });
+    for (auto const& site : ranked_sites.span().trim(query.site_limit)) {
+        auto const& entry = query.history[site.best_page];
+        AutocompleteSuggestion suggestion;
+        suggestion.source = AutocompleteSuggestionSource::History;
+        suggestion.text = entry.url;
+        suggestion.title = entry.title;
+        suggestion.favicon_png = entry.favicon_png;
+        results.append(result_for_suggestion(suggestion, 0));
+    }
+    return results;
+}
+
+Appearance appearance_with_interface_theme(Appearance appearance, ThemePreference theme)
+{
+    appearance.interface_theme = theme;
+    // NB: On System, websites follow the interface theme.
+    if (appearance.website_color_scheme != theme)
+        appearance.website_color_scheme = ThemePreference::System;
+    return appearance;
 }
 
 }
