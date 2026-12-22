@@ -607,6 +607,8 @@ impl Handler for Rc<Service> {
         view_set_screen_rects => ViewSetScreenRects,
         view_set_pinned => ViewSetPinned,
         view_set_current_tab_of_window => ViewSetCurrentTabOfWindow,
+        // Elytra:
+        view_set_elytra_peek_policy => ViewSetElytraPeekPolicy,
         view_get_source => ViewGetSource,
         view_debug_request => ViewDebugRequest,
         view_dump_gc_graph => ViewDumpGcGraph,

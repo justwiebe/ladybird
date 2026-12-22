@@ -97,6 +97,8 @@ public:
     void set_system_visibility_state(Web::HTML::VisibilityState visibility_state) { HubConnection::the().async_view_set_system_visibility_state(view_id(), move(visibility_state)); }
     void set_pinned(bool pinned);
     void set_current_tab_of_window(bool current_tab_of_window) { HubConnection::the().async_view_set_current_tab_of_window(view_id(), current_tab_of_window); }
+    // Elytra: Which links of the view open in a Peek.
+    void set_elytra_peek_policy(bool shift_click_opens_peek, Optional<URL::URL> home_url);
     void set_presents_from_cpu_memory(bool presents_from_cpu_memory) { HubConnection::the().async_view_set_presents_from_cpu_memory(view_id(), presents_from_cpu_memory); }
     void set_wants_frame_notifications(bool wants_frame_notifications) { HubConnection::the().async_view_set_wants_frame_notifications(view_id(), wants_frame_notifications); }
     // What the view shows, from the Compositor, scaled down to fit within the size given.
@@ -369,6 +371,13 @@ private:
     void release_navigation_once_opened();
     Optional<Variant<DeferredLoad, Web::HTML::PreparedNavigationDescriptor>> m_navigation_once_opened;
     bool m_pinned { false };
+    // Elytra:
+    struct ElytraPeekPolicy {
+        bool shift_click_opens_peek { false };
+        Optional<URL::URL> home_url;
+        bool operator==(ElytraPeekPolicy const&) const = default;
+    };
+    ElytraPeekPolicy m_elytra_peek_policy;
     Optional<u64> m_discarded_tab_state_id_once_opened;
     Optional<WebView::SessionHistorySnapshot> m_session_history_snapshot_once_opened;
     WebView::IsPrivate m_is_private { WebView::IsPrivate::No };
@@ -416,6 +425,9 @@ public:
     decltype(Hub::View::on_performance_stats) on_performance_stats;
     decltype(Hub::View::on_compositor_layers_change) on_compositor_layers_change;
     Function<void(Web::HTML::ActivateTab, Web::HTML::WebViewHints, u64 view_id)> on_open_new_view;
+    // Elytra:
+    Function<void(Web::HTML::PreparedNavigationDescriptor)> on_open_in_elytra_peek;
+    Function<void(u64 view_id)> on_open_new_view_in_elytra_peek;
     decltype(Hub::View::on_activate_tab) on_activate_tab;
     decltype(Hub::View::on_activate_tab_and_window) on_activate_tab_and_window;
     decltype(Hub::View::on_close) on_close;

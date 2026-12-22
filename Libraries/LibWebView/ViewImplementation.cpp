@@ -1642,6 +1642,9 @@ void ViewImplementation::enqueue_input_event(Web::InputEvent event)
     // to a child frame goes to the page hosting that frame once it does. The input gives activation while the page
     // handles it, and the pages keep it for the transient activation duration once the page finishes.
     auto gives_user_activation = is_activation_triggering_input_event(event);
+    // Elytra:
+    if (gives_user_activation)
+        m_elytra_peek_policy.did_receive_press(event);
 
     if (mouse_event && mouse_event->type == Web::MouseEvent::Type::MouseWheel) {
         mouse_event->wheel_delta_x /= zoom_level();

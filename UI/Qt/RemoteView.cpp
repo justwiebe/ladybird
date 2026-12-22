@@ -104,6 +104,9 @@ void RemoteView::retry_opening_view()
     did_open_view();
     if (m_pinned)
         HubConnection::the().async_view_set_pinned(view_id(), true);
+    // Elytra:
+    if (m_elytra_peek_policy != ElytraPeekPolicy {})
+        HubConnection::the().async_view_set_elytra_peek_policy(view_id(), m_elytra_peek_policy.shift_click_opens_peek, m_elytra_peek_policy.home_url);
     if (m_session_tab_id.has_value())
         HubConnection::the().async_view_set_reports_session_history(view_id(), true);
     if (auto discarded_tab_state_id = exchange(m_discarded_tab_state_id_once_opened, {}); discarded_tab_state_id.has_value())
@@ -337,6 +340,17 @@ void RemoteView::set_pinned(bool pinned)
     m_pinned = pinned;
     if (m_view_id != 0)
         HubConnection::the().async_view_set_pinned(view_id(), pinned);
+}
+
+// Elytra:
+void RemoteView::set_elytra_peek_policy(bool shift_click_opens_peek, Optional<URL::URL> home_url)
+{
+    ElytraPeekPolicy policy { shift_click_opens_peek, move(home_url) };
+    if (policy == m_elytra_peek_policy)
+        return;
+    m_elytra_peek_policy = move(policy);
+    if (m_view_id != 0)
+        HubConnection::the().async_view_set_elytra_peek_policy(view_id(), m_elytra_peek_policy.shift_click_opens_peek, m_elytra_peek_policy.home_url);
 }
 
 void RemoteView::enqueue_input_event(Web::InputEvent event)

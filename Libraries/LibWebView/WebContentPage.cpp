@@ -40,6 +40,7 @@
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/CookieJar.h>
+#include <LibWebView/ElytraPeek.h>
 #include <LibWebView/ExtensionActions.h>
 #include <LibWebView/ExtensionBackgroundPage.h>
 #include <LibWebView/ExtensionContentScripts.h>
@@ -4261,7 +4262,9 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
         async_navigation_ended(navigable_id, navigation_id);
         return;
     }
-    if (ExtensionIdentity::intercept_navigation(*target_navigable, url) || target_navigable->is_navigation_refused_by_extension_popup(url)) {
+    // Elytra: A link can open in a Peek, a card over the page, instead.
+    if (ExtensionIdentity::intercept_navigation(*target_navigable, url) || target_navigable->is_navigation_refused_by_extension_popup(url)
+        || open_navigation_in_elytra_peek(*this, *target_navigable, url, start_request)) {
         // NB: The page's process has already reported the start of the navigation to WebDriver BiDi.
         if (auto* webdriver_bidi = WebDriverBiDi::the())
             webdriver_bidi->navigation_failed(*target_navigable, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });

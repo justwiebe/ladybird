@@ -81,6 +81,7 @@
 #include <LibWebView/ContentBlocking.h>
 #include <LibWebView/ContextMenuRequest.h>
 #include <LibWebView/DiscardBlockers.h>
+#include <LibWebView/ElytraPeek.h>
 #include <LibWebView/ExternalURLHandler.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/HistoryVisitTransition.h>
@@ -286,6 +287,9 @@ public:
     bool is_pinned() const { return m_pinned; }
     void set_current_tab_of_window(bool current_tab_of_window);
     bool is_current_tab_of_window() const { return m_current_tab_of_window; }
+    // Elytra: Which links open in a Peek, a card over the page.
+    ElytraPeekPolicy& elytra_peek_policy() { return m_elytra_peek_policy; }
+    void set_elytra_peek_policy(bool shift_click_opens_peek, Optional<URL::URL> home_url) { m_elytra_peek_policy.set(shift_click_opens_peek, move(home_url)); }
     // When the user last stopped seeing the view, if they don't see it now.
     Optional<MonotonicTime> hidden_since() const { return m_hidden_since; }
     bool discard_requested() const { return m_discard_requested; }
@@ -759,6 +763,8 @@ public:
     Function<void(TabPerformanceStats const&)> on_performance_stats;
     Function<void(Compositing::CompositorLayersDescription const&)> on_compositor_layers_change;
     Function<String(Web::HTML::ActivateTab, Web::HTML::WebViewHints, CanonicalTraversable&)> on_new_web_view;
+    // Elytra:
+    Function<void(Web::HTML::PreparedNavigationDescriptor)> on_open_in_elytra_peek;
     Function<void()> on_activate_tab;
     // Makes the tab the current tab of its window, and brings the window to the front.
     Function<void()> on_activate_tab_and_window;
@@ -1602,6 +1608,8 @@ protected:
     // NB: The current tab of a minimized window is hidden, but the user sees it again as soon as they bring the window
     //     back.
     bool m_current_tab_of_window { false };
+    // Elytra:
+    ElytraPeekPolicy m_elytra_peek_policy;
     // The UI was asked to discard the view, so it isn't asked again until the user has seen it.
     bool m_discard_requested { false };
     DiscardReason m_discard_reason { DiscardReason::Inactivity };

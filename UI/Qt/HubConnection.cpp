@@ -207,6 +207,22 @@ void HubConnection::view_open_new_view(u64 view_id, u64 new_view_id, Hub::ViewSt
         async_destroy_view(new_view_id);
 }
 
+// Elytra:
+void HubConnection::view_open_in_elytra_peek(u64 view_id, Web::HTML::PreparedNavigationDescriptor navigation)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_open_in_elytra_peek)
+        view->on_open_in_elytra_peek(move(navigation));
+}
+
+// Elytra:
+void HubConnection::view_open_new_view_in_elytra_peek(u64 view_id, u64 new_view_id)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_open_new_view_in_elytra_peek)
+        view->on_open_new_view_in_elytra_peek(new_view_id);
+    else
+        async_destroy_view(new_view_id);
+}
+
 void HubConnection::view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon, Optional<URL::URL> icon_url, Vector<URL::URL> redirect_sources)
 {
     auto* view = RemoteView::find(view_id);

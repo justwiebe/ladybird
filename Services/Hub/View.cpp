@@ -340,9 +340,18 @@ void View::forward_callbacks_to_ui(bool is_tab)
             auto& view = Application::the().create_view(initial_state_for_related_view(), traversable);
             if (auto* ui = ConnectionFromUI::the()) {
                 push_state_to_ui();
-                ui->send<Messages::HubClient::ViewOpenNewView>(view_id(), view.view_id(), view.current_state(), activate_tab, hints);
+                // Elytra:
+                if (!hints.popup && elytra_peek_policy().take_new_view())
+                    ui->send<Messages::HubClient::ViewOpenNewViewInElytraPeek>(view_id(), view.view_id());
+                else
+                    ui->send<Messages::HubClient::ViewOpenNewView>(view_id(), view.view_id(), view.current_state(), activate_tab, hints);
             }
             return view.handle();
+        };
+        // Elytra:
+        on_open_in_elytra_peek = [this](Web::HTML::PreparedNavigationDescriptor navigation) {
+            if (auto* ui = ConnectionFromUI::the())
+                ui->send<Messages::HubClient::ViewOpenInElytraPeek>(view_id(), move(navigation));
         };
     } else if (is_extension_popup()) {
         // A page that the popup of an extension opens, by window.open() or a link, opens in a tab of the window of the
