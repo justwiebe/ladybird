@@ -447,7 +447,7 @@ bool PageHost::ensure_page_layer_attached_to_native_view()
     update_page_layer_background_color();
     // Overlays are child widgets that Qt paints into the native view of the shown view, which lies above this layer
     // and shows nothing while the layer shows the page.
-    layer.hidden = !m_covered_widget->isVisible() || (m_shown_view && m_shown_view->is_page_covered_by_overlay());
+    layer.hidden = m_page_layer_hidden || !m_covered_widget->isVisible() || (m_shown_view && m_shown_view->is_page_covered_by_overlay());
     if (m_page_dim_layer)
         as_layer(m_page_dim_layer).hidden = layer.hidden || as_layer(m_page_dim_layer).opacity <= 0;
     if (m_shown_view)
@@ -555,6 +555,13 @@ void PageHost::set_corner_radius(qreal radius)
     update_layer_frames();
     [CATransaction commit];
     have_window_display_with_its_next_commit(*m_covered_widget);
+}
+
+// Elytra:
+void PageHost::set_page_layer_hidden(bool hidden)
+{
+    if (exchange(m_page_layer_hidden, hidden) != hidden && ensure_page_layer_attached_to_native_view())
+        have_window_display_with_its_next_commit(*m_covered_widget);
 }
 
 // The dim is a layer of its own right above the page, under the native views of the dialog and the other floating

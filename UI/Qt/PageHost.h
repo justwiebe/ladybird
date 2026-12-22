@@ -92,6 +92,8 @@ public:
     // pixels, and zero gives square corners.
     // NB: The corners are only rounded while the page layer shows the page. Qt paints the view with square corners.
     void set_corner_radius(qreal);
+    // Elytra: Shows what Qt paints in place of the page layer, as where other hosts show pages in the page area.
+    void set_page_layer_hidden(bool);
 
     void show_swipe_indicator(bool swipes_back, qreal progress);
     void confirm_swipe_indicator();
@@ -179,6 +181,7 @@ private:
     // Elytra:
     void apply_corner_radius();
     qreal m_corner_radius { 0 };
+    bool m_page_layer_hidden { false };
     void* m_swipe_indicator_layer { nullptr };
     enum class SwipeIndicatorState : u8 {
         Hidden,
