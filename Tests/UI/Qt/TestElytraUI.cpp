@@ -20,16 +20,21 @@
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
+#include <UI/Qt/Elytra/ElytraSidebarChrome.h>
+#include <UI/Qt/Elytra/ElytraSidebarSections.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/FindInPageWidget.h>
 #include <UI/Qt/LocationEdit.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
+#include <UI/Qt/TabBar.h>
 #include <UI/Qt/Theme.h>
 #include <UI/Qt/WindowToolbar.h>
 
 #include <QAction>
 #include <QApplication>
+#include <QCursor>
 #include <QFontMetricsF>
 #include <QImage>
 #include <QKeyEvent>
@@ -1450,6 +1455,738 @@ TEST_CASE(elytra_command_bar_acts_on_the_peek)
     press_key(bar.field(), Qt::Key_Return);
     VERIFY(QTest::qWaitFor([&] { return !window.elytra_peek().shown_tab(); }));
     EXPECT_EQ(window.tab_count(), 2);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+// Each page's title is its path, whether it is visible, and whether it was clicked.
+static Test::PageServer page_of_panes_server()
+{
+    return Test::PageServer { [](StringView path) -> Test::PageResponse {
+        if (path == "/links"sv)
+            return { .body = "<title>Links</title><a href='/plain' style='position:fixed;inset:0'>Same site</a>"sv };
+        if (path == "/plain"sv)
+            return { .body = "<title>Plain</title>"sv };
+        return { .body = "<script>let clicked = '';const update = () => document.title = `${location.pathname} ${document.visibilityState}${clicked}`;onclick = () => { clicked = ' clicked'; update(); };document.onvisibilitychange = update;update();</script><body style='position:fixed;inset:0'>find me"sv };
+    } };
+}
+
+static bool title_becomes(Tab& tab, QString const& title)
+{
+    return QTest::qWaitFor([&] { return tab.is_loaded() && tab.title() == title && !tab.view().is_loading(); });
+}
+
+// A window with a tab for each path, all loaded, and the first one selected.
+static BrowserWindow& new_window_with_panes(Test::PageServer& server, Vector<StringView> const& paths, WebView::IsPrivate is_private = WebView::IsPrivate::No)
+{
+    Vector<URL::URL> urls;
+    for (auto path : paths)
+        urls.append(server.url("127.0.0.1"sv, path));
+    auto& window = Application::the().new_window(urls, Application::the().configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, is_private);
+    window.resize(1200, 800);
+    // NB: A window of an earlier test can still be closing, and take the activation away as it goes.
+    VERIFY(QTest::qWaitFor([&] {
+        if (window.isActiveWindow() && Application::the().active_window_if_any() == &window)
+            return true;
+        window.activateWindow();
+        return false;
+    }));
+    VERIFY(QTest::qWaitFor([&] { return window.elytra_splits().is_available() && window.tab_count() == static_cast<int>(paths.size()); }));
+    if (is_private == WebView::IsPrivate::No)
+        VERIFY(QTest::qWaitFor([&] { return window.elytra_sidebar().is_active(); }));
+    for (int i = window.tab_count() - 1; i >= 0; --i) {
+        window.activate_tab(i);
+        VERIFY(QTest::qWaitFor([&] { return window.tab_at(i)->is_loaded() && !window.tab_at(i)->view().is_loading() && !window.tab_at(i)->title().isEmpty(); }));
+    }
+    return window;
+}
+
+static void click_tab_in_sidebar(BrowserWindow& window, int index)
+{
+    auto& tab_bar = *window.tab_widget().tab_bar();
+    QPointF position = tab_bar.elytra_sections().rect_of_tab(index).center();
+    QMouseEvent press(QEvent::MouseButtonPress, position, tab_bar.mapToGlobal(position), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&tab_bar, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, position, tab_bar.mapToGlobal(position), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&tab_bar, &release);
+}
+
+static QWidget* shown_divider(BrowserWindow& window, qsizetype index = 0)
+{
+    QList<QWidget*> dividers;
+    for (auto* divider : window.findChildren<QWidget*>("LadybirdElytraSplitDivider")) {
+        if (divider->isVisible())
+            dividers.append(divider);
+    }
+    return index < dividers.size() ? dividers[index] : nullptr;
+}
+
+static void drag_divider(QWidget& divider, QPoint distance)
+{
+    QPointF start = divider.rect().center();
+    auto global_start = divider.mapToGlobal(start);
+    auto global_end = global_start + distance;
+    QMouseEvent press(QEvent::MouseButtonPress, start, global_start, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&divider, &press);
+    QMouseEvent move(QEvent::MouseMove, start + distance, global_end, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&divider, &move);
+    QMouseEvent release(QEvent::MouseButtonRelease, start + distance, global_end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&divider, &release);
+}
+
+TEST_CASE(elytra_pane_lengths_keep_to_the_minimum)
+{
+    EXPECT_EQ(elytra_pane_lengths(1008, Array<i64, 2> { 1, 1 }, 8, 240), (Vector<int> { 500, 500 }));
+    EXPECT_EQ(elytra_pane_lengths(1008, Array<i64, 2> { 9000, 1000 }, 8, 240), (Vector<int> { 760, 240 }));
+    EXPECT_EQ(elytra_pane_lengths(1016, Array<i64, 3> { 100, 100, 9800 }, 8, 240), (Vector<int> { 240, 240, 520 }));
+    // What is left over goes to a pane, and without room for the minimum, all of them are equally long.
+    EXPECT_EQ(elytra_pane_lengths(108, Array<i64, 3> { 1, 1, 1 }, 8, 10), (Vector<int> { 30, 30, 32 }));
+    EXPECT_EQ(elytra_pane_lengths(308, Array<i64, 2> { 1, 9 }, 8, 240), (Vector<int> { 150, 150 }));
+    EXPECT(elytra_pane_lengths(100, {}, 8, 10).is_empty());
+}
+
+TEST_CASE(elytra_split_shows_two_live_pages_side_by_side)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    EXPECT(title_becomes(a, "/a visible"));
+    EXPECT(title_becomes(c, "/c hidden"));
+
+    // The pane lands beside the current tab, in the strip too, and has the focus.
+    EXPECT(splits.split(a, c));
+    EXPECT_EQ(window.tab_at(0), &a);
+    EXPECT_EQ(window.tab_at(1), &c);
+    EXPECT_EQ(window.tab_at(2), &b);
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT_EQ(window.front_tab(), &c);
+    EXPECT(c.view().hasFocus());
+    EXPECT(a.isVisible() && c.isVisible() && !b.isVisible());
+    EXPECT(splits.shows_page_of(a) && splits.shows_page_of(c) && !splits.shows_page_of(b));
+    EXPECT(title_becomes(a, "/a visible"));
+    EXPECT(title_becomes(c, "/c visible"));
+    EXPECT(title_becomes(b, "/b hidden"));
+
+    // They share the page area, each with a page host of its own, and follow the window's size.
+    auto lies_side_by_side = [&] {
+        return a.geometry().right() + 1 + ElytraSplits::PANE_GAP == c.geometry().left() && a.height() == c.height() && a.x() == 0 && c.geometry().right() == a.parentWidget()->rect().right() && abs(a.width() - c.width()) <= 1;
+    };
+    EXPECT(lies_side_by_side());
+    EXPECT(a.view().page_host() && c.view().page_host() && a.view().page_host() != c.view().page_host());
+    auto old_width = a.width();
+    window.resize(window.width() + 100, window.height() + 50);
+    EXPECT(QTest::qWaitFor([&] { return lies_side_by_side() && a.width() > old_width; }));
+
+    // A click in the other pane reaches its page, and gives it the focus.
+    click_page(a);
+    EXPECT_EQ(window.current_tab(), &a);
+    EXPECT(a.view().hasFocus());
+    EXPECT(title_becomes(a, "/a visible clicked"));
+    EXPECT(title_becomes(c, "/c visible"));
+
+    // Another tab hides the whole split, and either pane brings it back whole.
+    window.activate_tab(2);
+    EXPECT(!a.isVisible() && !c.isVisible() && b.isVisible());
+    EXPECT_EQ(b.geometry(), b.parentWidget()->rect());
+    EXPECT(title_becomes(a, "/a hidden clicked"));
+    EXPECT(title_becomes(c, "/c hidden"));
+    EXPECT(title_becomes(b, "/b visible"));
+    EXPECT(!shown_divider(window));
+    window.activate_tab(1);
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT(a.isVisible() && c.isVisible() && !b.isVisible());
+    EXPECT(lies_side_by_side());
+    EXPECT(title_becomes(a, "/a visible clicked"));
+    EXPECT(title_becomes(b, "/b hidden"));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_panes_are_unloaded_only_while_their_split_is_hidden)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& other = window.new_tab_from_url(server.url("localhost"sv, "/other"sv), Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    EXPECT(title_becomes(other, "/other hidden"));
+    EXPECT(splits.split(a, b));
+    EXPECT_EQ(window.current_tab(), &b);
+
+    // Neither pane may be unloaded while both show, and a discard that was already on its way is declined.
+    EXPECT(!window.other_tabs_to_unload_with(a).has_value());
+    EXPECT(!window.other_tabs_to_unload_with(b).has_value());
+    window.discard_tab(a);
+    EXPECT_EQ(window.tab_at(0), &a);
+    EXPECT(a.is_loaded() && a.isVisible());
+
+    // A hidden pane may be. The tab that stands in for it is a pane of the same split.
+    window.activate_tab(window.tab_index(&other));
+    EXPECT(title_becomes(a, "/a hidden"));
+    EXPECT(title_becomes(b, "/b hidden"));
+    VERIFY(QTest::qWaitFor([&] { return window.other_tabs_to_unload_with(a).has_value(); }));
+    window.unload_tab(a);
+    VERIFY(QTest::qWaitFor([&] { return !window.tab_at(0)->is_loaded(); }));
+    EXPECT_EQ(window.tab_count(), 3);
+    EXPECT(splits.are_in_same_split(*window.tab_at(0), *window.tab_at(1)));
+
+    // Selecting either pane loads and shows both again.
+    window.activate_tab(1);
+    EXPECT(title_becomes(*window.tab_at(0), "/a visible"));
+    EXPECT(title_becomes(*window.tab_at(1), "/b visible"));
+    EXPECT_EQ(window.current_tab(), window.tab_at(1));
+    EXPECT(window.tab_at(0)->isVisible() && window.tab_at(1)->isVisible());
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_split_focus_moves_between_panes)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    splits.split(a, b);
+    splits.split(b, c);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b, &c }));
+
+    splits.focus_neighboring_pane(1);
+    EXPECT_EQ(window.current_tab(), &a);
+    splits.focus_neighboring_pane(-1);
+    EXPECT_EQ(window.current_tab(), &c);
+    splits.focus_neighboring_pane(-1);
+    EXPECT_EQ(window.current_tab(), &b);
+
+    // Find in page and the address act on the pane with the focus.
+    auto* find_action = action_with_shortcut(window, QKeySequence(QKeySequence::Find));
+    VERIFY(find_action);
+    find_action->trigger();
+    auto* find = b.findChild<FindInPageWidget*>();
+    EXPECT(find && find->isVisible());
+    EXPECT(!a.findChild<FindInPageWidget*>() || !a.findChild<FindInPageWidget*>()->isVisible());
+    auto* location_action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_L));
+    VERIFY(location_action);
+    activate_window(window);
+    location_action->trigger();
+    auto* bar = ElytraCommandBar::existing_for_window(window);
+    VERIFY(bar && bar->isVisible());
+    EXPECT_EQ(bar->field().text(), qstring_from_ak_string(WebView::url_for_editing(b.url())));
+    type_text(bar->field(), qstring_from_ak_string(server.url("127.0.0.1"sv, "/typed"sv).serialize()));
+    press_key(bar->field(), Qt::Key_Return);
+    EXPECT(title_becomes(b, "/typed visible"));
+    EXPECT_EQ(splits.panes_of(a).size(), 3u);
+
+    // The close shortcut closes that pane, and the one after it takes over.
+    activate_window(window);
+    auto* close_action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::Key_W));
+    VERIFY(close_action);
+    close_action->trigger();
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 2; }));
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT(a.isVisible() && c.isVisible());
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &c }));
+
+    // A split with one pane left is a tab again.
+    close_action->trigger();
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 1; }));
+    EXPECT_EQ(window.current_tab(), &a);
+    EXPECT(!splits.has_splits());
+    EXPECT_EQ(a.geometry(), a.parentWidget()->rect());
+    EXPECT(a.view().page_host() && a.view().page_host()->shows(a.view()));
+    EXPECT(title_becomes(a, "/a visible"));
+    EXPECT(!Application::sidebar_store().tab_split(*a.session_tab_id()).has_value());
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_split_is_one_row_of_the_sidebar)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv, "/d"sv });
+    auto& splits = window.elytra_splits();
+    auto& sections = window.tab_widget().tab_bar()->elytra_sections();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    auto& d = *window.tab_at(3);
+    auto row_height = sections.rect_of_tab(0).height();
+    auto content_height = *sections.content_height();
+    splits.split(b, c);
+
+    auto rect_of = [&](Tab& tab) { return sections.rect_of_tab(window.tab_index(&tab)); };
+    EXPECT_EQ(rect_of(b).top(), rect_of(a).top() + row_height);
+    EXPECT_EQ(rect_of(c).top(), rect_of(b).top());
+    EXPECT(rect_of(c).left() > rect_of(b).center().x());
+    EXPECT_EQ(rect_of(b).left(), rect_of(a).left());
+    EXPECT(abs(rect_of(c).right() - rect_of(a).right()) <= 1);
+    EXPECT_EQ(rect_of(d).top(), rect_of(b).top() + row_height);
+    EXPECT_EQ(*sections.content_height(), content_height - row_height);
+
+    // A click on a segment selects the split, with that pane focused.
+    click_tab_in_sidebar(window, window.tab_index(&a));
+    EXPECT_EQ(window.current_tab(), &a);
+    click_tab_in_sidebar(window, window.tab_index(&b));
+    EXPECT_EQ(window.current_tab(), &b);
+    EXPECT(b.isVisible() && c.isVisible());
+    click_tab_in_sidebar(window, window.tab_index(&c));
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT(b.isVisible() && c.isVisible());
+
+    // A pane takes the others along, and no tab stays among them.
+    window.move_tab(window.tab_index(&b), 0);
+    EXPECT(QTest::qWaitFor([&] { return window.tab_at(0) == &b && window.tab_at(1) == &c && window.tab_at(2) == &a; }));
+    window.move_tab(window.tab_index(&a), 1);
+    EXPECT(QTest::qWaitFor([&] { return window.tab_index(&c) == window.tab_index(&b) + 1; }));
+    auto& new_tab = window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::at_index(window.tab_index(&c)));
+    EXPECT_EQ(window.tab_index(&c), window.tab_index(&b) + 1);
+    EXPECT_EQ(window.tab_index(&new_tab), window.tab_index(&c) + 1);
+
+    // A pinned tab can't be a pane, and a pane that is pinned leaves the split.
+    window.pin_tab(d);
+    EXPECT(!splits.can_split(b, d));
+    EXPECT(!splits.can_split(d, a));
+    window.pin_tab(c);
+    EXPECT(QTest::qWaitFor([&] { return !splits.has_splits(); }));
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT(!b.isVisible());
+    window.unpin_tab(c);
+    window.unpin_tab(d);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_split_dividers_resize_the_panes)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    splits.split(a, b);
+    auto* divider = shown_divider(window);
+    VERIFY(divider);
+
+    auto old_width = a.width();
+    drag_divider(*divider, { 60, 0 });
+    EXPECT(abs(a.width() - (old_width + 60)) <= 1);
+    EXPECT_EQ(b.x(), a.geometry().right() + 1 + ElytraSplits::PANE_GAP);
+    auto stored = Application::sidebar_store().tab_split(*a.session_tab_id());
+    VERIFY(stored.has_value());
+    EXPECT(stored->share > 5000);
+
+    drag_divider(*divider, { 5000, 0 });
+    EXPECT(abs(b.width() - ElytraSplits::MINIMUM_PANE_WIDTH) <= 1);
+    drag_divider(*divider, { -5000, 0 });
+    EXPECT(abs(a.width() - ElytraSplits::MINIMUM_PANE_WIDTH) <= 1);
+    QMouseEvent double_click(QEvent::MouseButtonDblClick, QPointF(2, 2), divider->mapToGlobal(QPointF(2, 2)), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(divider, &double_click);
+    EXPECT(abs(a.width() - b.width()) <= 1);
+
+    splits.set_stacked(a, true);
+    EXPECT_EQ(a.width(), b.width());
+    EXPECT_EQ(b.y(), a.geometry().bottom() + 1 + ElytraSplits::PANE_GAP);
+    auto old_height = a.height();
+    drag_divider(*divider, { 0, -40 });
+    EXPECT(abs(a.height() - (old_height - 40)) <= 1);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_are_made_from_the_command_bar)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& c = *window.tab_at(2);
+
+    // "Split with…" asks for the tab.
+    auto& bar = open_command_bar(window);
+    type_text(bar.field(), "> split with");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "split-with"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return bar.isVisible() && bar.field().text() == "> Split with: "; }));
+    type_text(bar.field(), "> Split with: /c");
+    VERIFY(!bar.results().is_empty());
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return splits.has_splits(); }));
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &c }));
+
+    // A new pane gets what is chosen in the bar, and nothing changes when it's dismissed.
+    activate_window(window);
+    splits.choose_new_pane();
+    VERIFY(bar.isVisible());
+    EXPECT_EQ(bar.purpose(), ElytraCommandBar::Purpose::NewPane);
+    press_key(bar.field(), Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !bar.isVisible(); }));
+    EXPECT_EQ(window.tab_count(), 3);
+    EXPECT_EQ(splits.panes_of(a).size(), 2u);
+
+    activate_window(window);
+    splits.choose_new_pane();
+    type_text(bar.field(), qstring_from_ak_string(server.url("127.0.0.1"sv, "/new"sv).serialize()));
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 4; }));
+    EXPECT_EQ(splits.panes_of(a).size(), 3u);
+    EXPECT(title_becomes(*window.current_tab(), "/new visible"));
+    EXPECT_EQ(splits.panes_of(a)[2], window.current_tab());
+
+    activate_window(window);
+    splits.choose_new_pane();
+    type_text(bar.field(), "/b");
+    VERIFY(!bar.results().is_empty());
+    EXPECT(bar.results().first().tab_id.has_value());
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return splits.panes_of(a).size() == 4; }));
+    EXPECT(!splits.can_add_pane_to(a));
+    activate_window(window);
+    splits.choose_new_pane();
+    EXPECT(!bar.isVisible());
+
+    open_command_bar(window);
+    type_text(bar.field(), "> stack panes");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "toggle-stacked-split"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return splits.is_stacked(a); }));
+
+    activate_window(window);
+    auto* focused = window.current_tab();
+    open_command_bar(window);
+    type_text(bar.field(), "> separate split");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "separate-split"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return !splits.has_splits(); }));
+    EXPECT_EQ(window.tab_count(), 4);
+    EXPECT_EQ(window.current_tab(), focused);
+    EXPECT(!a.isVisible() && focused->isVisible());
+    EXPECT(title_becomes(a, "/a hidden"));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_are_made_from_the_tab_menu_and_by_a_drop_on_the_page)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+
+    auto action_of = [](Tab& tab, QString const& text) -> QAction* {
+        emit tab.context_menu()->aboutToShow();
+        for (auto* action : tab.context_menu()->actions()) {
+            if (action->text().remove('&') == text)
+                return action;
+        }
+        return nullptr;
+    };
+    auto* open_action = action_of(b, "Open in Split View");
+    VERIFY(open_action);
+    EXPECT(open_action->isVisible() && open_action->isEnabled());
+    EXPECT(!action_of(b, "Separate Split")->isVisible());
+    EXPECT(!action_of(a, "Open in Split View")->isEnabled());
+    open_action->trigger();
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
+    EXPECT(!action_of(b, "Open in Split View")->isVisible());
+    action_of(b, "Separate Split")->trigger();
+    EXPECT(!splits.has_splits());
+
+    // The press on the dragged tab selected it, so the page beside it is that of the tab before it.
+    window.activate_tab(window.tab_index(&a));
+    window.activate_tab(window.tab_index(&c));
+    auto& page_area = *a.parentWidget();
+    auto left_edge = page_area.mapToGlobal(QPoint(20, 200));
+    auto middle = page_area.mapToGlobal(QPoint(page_area.width() / 2, 200));
+    EXPECT(splits.update_page_drag(c, left_edge, {}, {}));
+    EXPECT_EQ(window.current_tab(), &a);
+    auto* drop_zone = window.findChild<QWidget*>("LadybirdElytraSplitDropZone");
+    VERIFY(drop_zone);
+    EXPECT(drop_zone->isVisible());
+    EXPECT(splits.update_page_drag(c, middle, {}, {}));
+    EXPECT(!drop_zone->isVisible());
+    EXPECT(!splits.drop_on_page(c, middle));
+    EXPECT(!splits.update_page_drag(c, page_area.mapToGlobal(QPoint(-60, 200)), {}, {}));
+    EXPECT(splits.update_page_drag(c, left_edge, {}, {}));
+    EXPECT(splits.drop_on_page(c, left_edge));
+    EXPECT(!drop_zone->isVisible());
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &c, &a }));
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT(!splits.update_page_drag(c, left_edge, {}, {}));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_tab_dragged_from_the_sidebar_splits_at_the_edges_of_the_page)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    auto& tab_bar = *window.tab_widget().tab_bar();
+    auto send = [&](QEvent::Type type, QPoint global_position, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QCursor::setPos(global_position);
+        QMouseEvent event(type, tab_bar.mapFromGlobal(QPointF(global_position)), QPointF(global_position), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(&tab_bar, &event);
+    };
+    auto drag_to = [&](Tab& tab, QPoint page_position, Qt::MouseButton release = Qt::LeftButton) {
+        auto start = tab_bar.mapToGlobal(tab_bar.elytra_sections().rect_of_tab(window.tab_index(&tab)).center());
+        send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        EXPECT_EQ(window.current_tab(), &tab);
+        send(QEvent::MouseMove, start + QPoint(0, QApplication::startDragDistance() + 4), Qt::NoButton, Qt::LeftButton);
+        EXPECT_EQ(TabBar::dragged_tab(), &tab);
+        auto& page_area = *tab.parentWidget();
+        auto destination = page_area.mapToGlobal(page_position);
+        send(QEvent::MouseMove, page_area.mapToGlobal(QPoint(page_area.width() / 2, page_position.y())), Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseMove, destination, Qt::NoButton, Qt::LeftButton);
+        auto* drop_zone = window.findChild<QWidget*>("LadybirdElytraSplitDropZone");
+        EXPECT(drop_zone && drop_zone->isVisible());
+        if (release == Qt::LeftButton)
+            send(QEvent::MouseButtonRelease, destination, Qt::LeftButton, Qt::NoButton);
+        else
+            press_key(tab_bar, Qt::Key_Escape);
+        EXPECT(!drop_zone->isVisible());
+        EXPECT(!TabBar::dragged_tab());
+    };
+    auto right_edge = QPoint(a.parentWidget()->width() - 20, 300);
+
+    // Escape cancels the drag.
+    drag_to(c, right_edge, Qt::NoButton);
+    EXPECT(!splits.has_splits());
+    window.activate_tab(0);
+
+    drag_to(c, right_edge);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &c }));
+    EXPECT(a.isVisible() && c.isVisible());
+    drag_to(b, { 20, 300 });
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &b, &a, &c }));
+    EXPECT_EQ(window.current_tab(), &b);
+    EXPECT_EQ(window.tab_count(), 3);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_split_moves_to_another_space_whole)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& store = Application::sidebar_store();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& spaces = window.elytra_spaces();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    auto first_space = spaces.current_space_id();
+    auto space_id = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Neutral));
+    Application::the().sidebar_items_changed();
+
+    splits.split(a, b);
+    spaces.move_tab_to_space(b, space_id);
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT_EQ(window.current_tab(), &c);
+    EXPECT(c.isVisible() && !a.isVisible() && !b.isVisible());
+    EXPECT_EQ(c.geometry(), c.parentWidget()->rect());
+    EXPECT_EQ(spaces.space_of(a), space_id);
+    QTest::qWait(20);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
+    EXPECT(title_becomes(a, "/a hidden"));
+
+    spaces.switch_to_space(space_id);
+    EXPECT(QTest::qWaitFor([&] { return a.isVisible() && b.isVisible() && window.tab_index(&b) == window.tab_index(&a) + 1; }));
+    EXPECT(title_becomes(a, "/a visible"));
+    EXPECT(title_becomes(b, "/b visible"));
+    EXPECT(title_becomes(c, "/c hidden"));
+    spaces.switch_to_space(first_space);
+    EXPECT(QTest::qWaitFor([&] { return !a.isVisible() && !b.isVisible() && c.isVisible(); }));
+    EXPECT_EQ(splits.panes_of(a).size(), 2u);
+
+    close_window_and_wait(window);
+    MUST(store.remove_space(space_id));
+    Application::the().sidebar_items_changed();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_come_back_with_their_window)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    Vector<RestoredSessionTab> tabs;
+    Optional<SessionWindowId> window_id;
+    double portion = 0;
+    {
+        auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+        auto& a = *window.tab_at(0);
+        auto& b = *window.tab_at(1);
+        window.elytra_splits().split(b, a);
+        drag_divider(*shown_divider(window), { 100, 0 });
+        portion = static_cast<double>(b.width()) / b.parentWidget()->width();
+        window.activate_tab(2);
+        for (int i = 0; i < window.tab_count(); ++i)
+            tabs.append({ *window.tab_at(i)->session_tab_id(), window.tab_at(i)->url(), false });
+        window_id = window.session_window_id();
+        close_window_and_wait(window);
+    }
+
+    auto* window = new BrowserWindow({}, BrowserWindow::IsPopupWindow::No, WebView::IsPrivate::No, {}, window_id);
+    window->restore_tabs(tabs, 2);
+    window->resize(1200, 800);
+    window->show();
+    auto& splits = window->elytra_splits();
+    VERIFY(QTest::qWaitFor([&] { return splits.has_splits(); }));
+    auto& b = *window->tab_at(0);
+    auto& a = *window->tab_at(1);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &b, &a }));
+
+    // The panes wait to load, like any restored tab, until their split is selected, which loads both.
+    window->activate_tab(1);
+    EXPECT(a.is_loaded() && b.is_loaded());
+    EXPECT(title_becomes(a, "/a visible"));
+    EXPECT(title_becomes(b, "/b visible"));
+    EXPECT(abs((static_cast<double>(b.width()) / b.parentWidget()->width()) - portion) < 0.01);
+
+    close_window_and_wait(*window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_of_a_private_window_are_not_stored)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv }, WebView::IsPrivate::Yes);
+    auto& splits = window.elytra_splits();
+    auto& sections = window.tab_widget().tab_bar()->elytra_sections();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    EXPECT(!sections.is_shown());
+    splits.split(a, b);
+    EXPECT(a.isVisible() && b.isVisible());
+    EXPECT(!Application::sidebar_store().tab_split(*a.session_tab_id()).has_value());
+    EXPECT(sections.is_shown());
+    EXPECT_EQ(sections.rect_of_tab(0).top(), sections.rect_of_tab(1).top());
+    EXPECT(sections.rect_of_tab(2).top() > sections.rect_of_tab(1).top());
+    splits.separate(a);
+    EXPECT(!sections.is_shown());
+    EXPECT(sections.rect_of_tab(1).top() > sections.rect_of_tab(0).top());
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_come_apart_in_another_layout_and_another_window)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    splits.split(a, b);
+    splits.split(b, c);
+
+    auto& other_window = window.detach_tab_to_new_window(window.tab_index(&c), { 100, 100 });
+    EXPECT_EQ(other_window.current_tab(), &c);
+    EXPECT(!other_window.elytra_splits().has_splits());
+    EXPECT(QTest::qWaitFor([&] { return c.isVisible() && c.geometry() == c.parentWidget()->rect(); }));
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
+    EXPECT(a.isVisible() && b.isVisible());
+    EXPECT(title_becomes(c, "/c visible"));
+
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    EXPECT(QTest::qWaitFor([&] { return !splits.has_splits(); }));
+    auto* current = window.current_tab();
+    EXPECT_EQ(current, &b);
+    EXPECT(b.isVisible() && !a.isVisible());
+    EXPECT_EQ(b.geometry(), b.parentWidget()->rect());
+    EXPECT(!splits.split(a, b));
+    EXPECT(title_becomes(a, "/a hidden"));
+    EXPECT(title_becomes(b, "/b visible"));
+    // NB: Qt's offscreen platform can hang if the window that a native view moved to goes away before the one it left.
+    close_window_and_wait(window);
+    close_window_and_wait(other_window);
+}
+
+TEST_CASE(elytra_page_in_a_pane_goes_full_screen_and_back)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    splits.split(a, b);
+
+    window.fullscreen_mode().enter(&b);
+    EXPECT(QTest::qWaitFor([&] { return b.geometry() == b.parentWidget()->rect(); }));
+    EXPECT(!a.isVisible());
+    window.fullscreen_mode().exit(FullscreenMode::ExitInitiatedBy::UI);
+    EXPECT(QTest::qWaitFor([&] { return a.isVisible() && b.geometry().left() > a.geometry().right(); }));
+    EXPECT_EQ(window.current_tab(), &b);
+    EXPECT(title_becomes(a, "/a visible"));
+
+    // With the sidebar hidden, the panes keep room around them.
+    window.tab_widget().elytra_chrome().set_vertical_tabs_expanded(false);
+    EXPECT(QTest::qWaitFor([&] { return a.x() == ElytraSplits::PANE_GAP && a.y() == ElytraSplits::PANE_GAP; }));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_peek_covers_only_the_pane_it_was_opened_from)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/links"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& links = *window.tab_at(1);
+    splits.split(a, links);
+
+    auto& peek = shift_click_into_peek(window);
+    auto* scrim = window.findChild<QWidget*>("LadybirdElytraPeekScrim");
+    VERIFY(scrim);
+    EXPECT_EQ(scrim->mapToGlobal(QPoint(0, 0)), links.mapToGlobal(QPoint(0, 0)));
+    EXPECT_EQ(scrim->size(), links.size());
+    EXPECT_EQ(window.front_tab(), &peek);
+
+    // The other pane is free to use meanwhile, and the Peek is there again with its own pane.
+    click_page(a);
+    EXPECT_EQ(window.front_tab(), &a);
+    EXPECT(title_becomes(a, "/a visible clicked"));
+    splits.focus_neighboring_pane(1);
+    EXPECT_EQ(window.front_tab(), &peek);
+    EXPECT(scrim->isVisible());
+    window.elytra_peek().request_close_shown();
+    EXPECT(QTest::qWaitFor([&] { return window.front_tab() == &links; }));
 
     close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);
