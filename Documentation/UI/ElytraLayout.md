@@ -62,7 +62,7 @@ A **space** is a named set of pinned tabs, folders and Today tabs. Each window s
 - Every store has at least one space. The first is **Personal**: space 1, no icon (so it shows "P"), and Neutral. The pinned items from before there were spaces already belong to it.
 - Per-space profiles are deferred. The table has no profile column yet, since an unused column would only have to be migrated again once the design exists.
 - Each window has a current space, and each tab belongs to a space. The store keeps both in tables of its own (`SidebarWindowSpaces`, `SidebarTabSpaces`), keyed by the session store's window and tab ids, so launch restore brings windows back on their spaces and tabs back into theirs. A pinned tab belongs to its item's space. A Favorite belongs to none.
-- Schema: the store's own `Sidebar` row in `SchemaVersions` is the Elytra-owned schema version. Version 2 adds spaces, and version 3 the `SidebarTabItems` table, which names the item each session tab shows. The Sessions schema is never bumped for Elytra data.
+- Schema: the store's own `Sidebar` row in `SchemaVersions` is the Elytra-owned schema version. Version 2 adds spaces, version 3 the `SidebarTabItems` table, which names the item each session tab shows, and version 4 the `SidebarTabSplits` table (see [Split View](#split-view)). The Sessions schema is never bumped for Elytra data.
 - Before version 3, the item a tab showed was a column of the session's tabs, `SessionTabs.sidebar_item_id`, which had taken the Sessions schema to version 15. Migrating the store to version 3 moves those items into `SidebarTabItems`, drops the column, and puts the Sessions schema back at upstream's version 14, so that upstream's own version 15 applies when it comes. A Sessions schema at version 15 with that column can only be the fork's, as upstream never adds it. The store's schema migrates before the session store's for this reason (`migrate_elytra_sidebar_schema()` in `UI/Qt/Application.cpp`).
 
 ### Switching
@@ -79,7 +79,7 @@ A **space** is a named set of pinned tabs, folders and Today tabs. Each window s
 
 - A tab's menu has **Move to Space ▸**, listing the spaces (the tab's own disabled) and New Space…. A Favorite doesn't have it, as it belongs to every space.
 - Dragging a tab onto a space's icon in the switcher moves it there, and the icon shows an accent outline while the tab is over it. Only a tab of the same window, not a Favorite and not already in that space, can be dropped there. Any other tab ends its drag as it would anywhere else.
-- A Today tab moves alone. A pinned tab moves with its item, so it leaves its old space in every window. The window doesn't follow the tab. If the tab was the current one, another tab of the space takes its place first.
+- A Today tab moves alone, or with the other panes of its split. A pinned tab moves with its item, so it leaves its old space in every window. The window doesn't follow the tab. If the tab was the current one, another tab of the space takes its place first.
 
 ### Managing spaces
 
@@ -147,7 +147,7 @@ The Command Bar is the one field of the layout where you type: it opens pages, f
 
 - The bar fills its commands as it opens: each of the application's actions that the window has, under the name its menu gives it and with its shortcut (New Tab, Reload, Find in Page…, Zoom In, Settings, …), the Inspect menu's, View History and Clear Browsing Data…. A command that is disabled at the time doesn't show.
 - The layout's own: **Copy URL**, **Pin Tab** (or Unpin Tab), **Add to Favorites** (or Remove from Favorites), **Move Tab to Space…**, **Switch to Space…**, **New Space…**, **Clear Today**, **Toggle Sidebar** and **Close Tab**. The last three, and Pin Tab, are the actions of the same name, with their shortcuts.
-- Move Tab to Space… and Switch to Space… ask which space in the bar itself: running one puts "> Switch to Space: " in the field, which lists a command for each other space. Typing a space's name finds those commands at once.
+- Move Tab to Space… and Switch to Space… ask which space in the bar itself: running one puts "> Switch to Space: " in the field, which lists a command for each other space. Typing a space's name finds those commands at once. Split with… asks for a tab in the same way.
 
 ### Settings
 
@@ -197,6 +197,52 @@ A Peek shows a link's page in a card over the current page, which is dimmed, to 
 - A page can't go fullscreen in a Peek. Open it as a tab first.
 - Popup windows have no Peek.
 
+## Split View
+
+A split shows two to four tabs of a window together, and is one row of the sidebar.
+
+### Making one
+
+- The Command Bar's **Split with…** asks for one of the space's open tabs, as Switch to Space… asks for a space. **Split with New Tab…** (Ctrl/Cmd+Shift+\) opens the bar to choose what goes in the new pane: an open tab, or an address or search, which opens a tab. Dismissing the bar changes nothing.
+- A tab's menu has **Open in Split View**, which shows it beside the current tab.
+- A Today tab dragged from the sidebar onto the left or right 30% of the page lands as the first or last pane. The half it lands on is marked. As a press selects a tab, the page comes back to the tab that was selected before the drag. In the middle of the page, the tab gets a window of its own, as elsewhere outside the sidebar.
+- A new pane goes after the current one, gets the average size, and takes the focus. A tab that is in another split leaves that one.
+- Favorites and pinned tabs can't be panes, as they have a place of their own in every window's sidebar. A pane that is pinned leaves its split.
+
+### The panes
+
+- Each pane is a page card, 8px from the next, with 8px corners on macOS. With the sidebar hidden, the panes keep that margin around them.
+- The gap between two panes resizes them. A pane is at least 240px wide, or 160px high in a stack, unless the window has no room for that. A double click makes all panes equally large. **Stack Panes** and **Place Panes Side by Side** change the direction.
+- The pane with the focus has a 2px outline in the accent color. It is the window's current tab, so everything that acts on the current tab acts on it. A click in another pane focuses that one and reaches its page. Ctrl/Cmd+Alt+\ goes to the next pane, with Shift to the previous one. The shortcuts for the next and previous tab go through the panes too.
+- Every pane that shows is visible to its page, and is never discarded, nor unloaded by the user. Extensions see one active tab, the pane with the focus.
+- A page that goes full screen fills the window alone, and comes back to its split. A Peek covers only the pane it was opened from. It hides while another pane has the focus.
+
+### In the sidebar
+
+- The split's row has a segment for each pane, with its favicon and title. A click on a segment selects the split with that pane focused, and the focused segment looks like a selected tab. A segment shows its close button only while hovered.
+- Selecting another tab hides the split, and selecting any of its panes brings it back whole. Panes that wait to load do so when their split is selected.
+- Dragging a segment along the sidebar moves the whole row. Dragging it out of the sidebar takes that pane to a window of its own. New tabs and dropped tabs never land between panes.
+
+### Leaving one
+
+- **Separate Split**, in the Command Bar and the tabs' menus, makes every pane a tab of its own. Closing a pane leaves the others and gives the next one the focus. With one pane left, it is a tab again.
+- Moving a pane to another space moves the split. Leaving the Elytra layout separates every split, for good.
+
+### Restoring
+
+The store's `SidebarTabSplits` table (schema version 4) has the split, place and share of the size of each session tab that is a pane, and whether the panes are stacked. A restored window puts its splits back together from it. Private windows have splits too, but store nothing. A closed tab that is reopened doesn't return to its split.
+
+### How it works
+
+- Panes are ordinary tabs next to each other in the strip, and stay in the window's stack of pages. While a split shows, `ElytraSplits` turns the stack's layout off and places the panes itself. `Tab::set_stays_shown()` keeps the stack from hiding them, so no page is told that it is hidden as the focus moves.
+- Each pane has a page host of its own, as a Peek does. The window's page host shows nothing meanwhile and hides its layer, as the gaps and the outline are painted by Qt, under it.
+
+### Known limits
+
+- Pinned splits, which Arc has, don't exist.
+- Only macOS rounds the panes' corners.
+- Popup windows have no splits.
+
 ## Code layout
 
 - `Libraries/LibWebView/SidebarStore.{h,cpp}`: the Favorites, pinned items, spaces, and which space and item each session window and tab shows.
@@ -212,6 +258,7 @@ A Peek shows a link's page in a card over the current page, which is dimmed, to 
   - `ElytraSidebarChrome`, owned by `TabWidget`: the page card, the hidden sidebar and its slide-out from the window's edge (with its shadow and the traffic lights), the toggle at the start of the top row, and the footer that holds only the space switcher.
   - `ElytraTabBarMetrics.h`: the tab bar's metrics that the two above draw with, which `TabBar.cpp` fills in (`elytra_tab_bar_metrics()`), so they follow upstream's changes to them.
   - `ElytraPeek` (the window's Peeks: each is a `Tab` outside the tab strip, in a card that is a native child widget above the page on macOS, with a page host of its own).
+  - `ElytraSplits`, owned by `BrowserWindow`: the window's splits, their panes' places, page hosts and focus, the dividers, the drop on the page's edges, and keeping them in the sidebar store. `ElytraSidebarSections` lays out and paints their rows.
   - `ElytraCommandBar` (the Command Bar, which the window doesn't know of: it is one of the window's children, made the first time it opens), `ElytraCommands` (the commands it fills its registry with) and `ElytraSettingsCommands` (those for the settings).
   - `ElytraSpaces` (a window's spaces: the hidden tabs, switching, moving and deleting, the swipe, the shortcuts and the menus), `ElytraSpaceSwitcher` (the row) and `ElytraTheme` (the tint).
 - Tests: `Tests/LibWebView/TestSidebarStore.cpp`, `Tests/LibWebView/TestElytraTabSettings.cpp`, `Tests/LibWebView/TestElytraCommandBar.cpp`, `Tests/UI/Qt/TestElytraSessionSchema.cpp` (in `TestUIQt`) and `Tests/UI/Qt/TestElytraUI.cpp` (its own browser test, like `TestBrowserUI`), listed in each directory's `ElytraTests.cmake`.
@@ -222,16 +269,17 @@ A Peek shows a link's page in a card over the current page, which is dimmed, to 
 `git grep -n "Elytra:"` lists every hook. By file:
 
 - `UI/Qt/TabBar.h`, `TabBar.cpp`:
-  - `TabBar` owns `ElytraSidebarSections` (a member, its accessor and a friend declaration) and calls into it where the sections take the place of its own vertical layout: the cache's invalidation (`tabInserted()`, `tabRemoved()`, `tabLayoutChange()`, `refresh_tab_layout()`, `did_replace_tab()`), `pinned_region()`, `vertical_tab_rect()`, `tab_index_at()`, `vertical_size_hint()`, `max_scroll_offset()`, `ensure_tab_visible()`, `update_tab_button_geometry()`, `tooltip_at()`, `paintEvent()`, `contextMenuEvent()`, the mouse events, the drop preview and `update_strip_drag()`. `TabBar::dragged_tab()` is the tab being dragged, which a space can take.
+  - `TabBar` owns `ElytraSidebarSections` (a member, its accessor and a friend declaration) and calls into it where the sections take the place of its own vertical layout: the cache's invalidation (`tabInserted()`, `tabRemoved()`, `tabLayoutChange()`, `refresh_tab_layout()`, `did_replace_tab()`), `pinned_region()`, `vertical_tab_rect()`, `tab_index_at()`, `vertical_size_hint()`, `max_scroll_offset()`, `ensure_tab_visible()`, `update_tab_button_geometry()`, `tooltip_at()`, `paintEvent()`, `contextMenuEvent()`, the mouse events, the drop preview, `update_strip_drag()` and `end_strip_drag()`. `TabBar::dragged_tab()` is the tab being dragged, which a space can take.
   - `TabWidget` owns `ElytraSidebarChrome` (a member, its accessor and a friend declaration) and calls into it from `set_tab_bar_visible()`, `set_vertical_tabs_expanded()`, `rebuild_layout()`, `eventFilter()`, `can_expand_vertical_tabs_on_hover()`, `cursor_is_over_vertical_tabs()`, `vertical_tabs_layout_width()`, `minimum_vertical_tabs_expanded_width()`, `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `float_sidebar_buttons_while_toggling()`, `rebuild_layout_for_vertical_tabs()`, `paint_vertical_tabs_column()`, `add_page_to_page_column()`, `current_vertical_tabs_width()`, `update_vertical_tabs_resize_handle()`, `update_vertical_tabs_content_separator()`, `vertical_tabs_chrome_rect()`, `update_tab_layout()`, `update_vertical_tabs_overlay_geometry()`, `update_vertical_tabs_content_overlay()` and `update_vertical_tabs_hover_expanded()`.
+  - For Split View: a friend declaration in `TabWidget`, the splits' rows in `paintEvent()`, the segments' close buttons in `update_tab_button_geometry()`, the drag over the page in `update_strip_drag()` and `end_strip_drag()`, and `size_page_like()` leaving panes alone.
   - `elytra_tab_bar_metrics()` at the end of `TabBar.cpp`.
-- `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`. For Peek: the member and accessor of `ElytraPeek`, `front_tab()`, Peeks in `for_each_tab()`, Peeks closing with the layout in `update_tabs_display()`, a tab's view coming and going in `initialize_tab_view()` and `uninitialize_tab()`, and pointer lock, `move_focus_between_chrome_and_page()` and `show_find_in_page()` acting on the front tab.
-- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), revealing the hidden sidebar for the address field in `focus_location_editor()`, that function opening the Command Bar instead, and a click on the address field opening the Command Bar, in `eventFilter()`. A Peek closing in `request_close()` and the view's `on_close`.
+- `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`. For Peek: the member and accessor of `ElytraPeek`, `front_tab()`, Peeks in `for_each_tab()`, Peeks closing with the layout in `update_tabs_display()`, a tab's view coming and going in `initialize_tab_view()` and `uninitialize_tab()`, and pointer lock, `move_focus_between_chrome_and_page()` and `show_find_in_page()` acting on the front tab. For Split View: the member, accessor and friend declaration of `ElytraSplits`, its construction, `update_tabs_display()`, `set_current_tab()` (the pane that loses the focus stays visible, and has a page host of its own), a tab leaving in `close_tab()` and `uninitialize_tab()`, `discard_tab()`, `constrain_insertion_index()` and `pinned_state_changed()`.
+- `UI/Qt/Tab.h`, `Tab.cpp`: the item a tab shows (`sidebar_item_id()`), the tab menu's entries (`ElytraSidebar::add_to_tab_context_menu()`), revealing the hidden sidebar for the address field in `focus_location_editor()`, that function opening the Command Bar instead, and a click on the address field opening the Command Bar, in `eventFilter()`. A Peek closing in `request_close()` and the view's `on_close`. A pane staying shown (`set_stays_shown()` and `setVisible()`), and neither asking for attention nor being unloaded (`may_be_discarded()`) while it does.
 - `UI/Qt/Application.h`, `Application.cpp`: the sidebar store (a member, `sidebar_store()` and `sidebar_items_changed()`, which `ElytraSidebar.cpp` defines), opened in `create_session_store()` before the session store migrates, the members of the Pin Tab and Command Bar actions, and a friend declaration for `open_elytra_settings_section()`. `active_tab()` is the front tab, and `window_of_view()` finds Peeks.
 - `UI/Qt/ApplicationActions.cpp`: the Pin Tab action in the View menu and the window's actions, its creation and update, and Ctrl/Cmd+W unloading a pinned item. The Command Bar action in the File menu and the window's actions, its creation, and its shortcut and New Tab's, set once the shortcuts are and in `update_vertical_tabs_action()`. Open Location… and Search Tabs… opening the Command Bar.
 - `UI/Qt/Bookmarks.cpp`: Toggle Bookmark giving up Ctrl/Cmd+D in the Elytra layout.
 - `UI/Qt/WindowToolbar.{h,cpp}`: `set_feedback_button_allowed()` and `location_edit_has_focus()`.
-- `UI/Qt/PageHost.h`, `PageHostMac.mm`: the page layer's rounded corners (`set_corner_radius()`).
+- `UI/Qt/PageHost.h`, `PageHostMac.mm`: the page layer's rounded corners (`set_corner_radius()`), and hiding it (`set_page_layer_hidden()`).
 - `UI/Qt/MacWindow.{h,mm}`: `set_appkit_window_controls_hidden()`.
 - `UI/Qt/WebContentView.h`: `leave_page_host_of_its_own()`, for a Peek that becomes a tab.
 - `UI/Qt/RemoteView.{h,cpp}`, `HubConnection.{h,cpp}`: `set_elytra_peek_policy()`, sent again when the Hub's view is opened again, and the two callbacks that open a Peek.

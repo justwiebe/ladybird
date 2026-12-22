@@ -1,6 +1,6 @@
 # Elytra layout for Ladybird: plan
 
-Status: phases 1 to 4 are implemented; phase 5 is deferred at the user's request; of phase 7, Peek is implemented and the mini window is open; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
+Status: phases 1 to 4 and 6 are implemented; phase 5 is deferred at the user's request; of phase 7, Peek is implemented and the mini window is open; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
 
 ## 1. What Arc does (the parts we want)
 
@@ -87,7 +87,7 @@ The design, metrics and reasoning are in [ElytraLayout.md](ElytraLayout.md#comma
 - [x] **Shared logic** in LibWebView (`ElytraCommandBar.{h,cpp}`), with unit tests in `Tests/LibWebView/TestElytraCommandBar.cpp`:
   - `ElytraCommandRegistry`: commands of `{ id, title, keywords, shortcut, enabled(), run() }`.
   - `rank_elytra_command_bar_results()` merges the window's tabs, the commands and the location bar's suggestions into one ranked list, where a page that a tab shows becomes that tab. The plan had a `CommandBarProvider` feed `AutocompleteMuxer` with two new kinds of suggestion. That would have changed upstream's autocomplete types and muxer, so the bar takes the suggestions as upstream's `SuggestionProvider` makes them (history, bookmarks, the search engine) and merges them itself.
-- [x] **Commands**: the registry is filled from the application's actions that the window has, as the menus name them, plus the Inspect menu, View History and Clear Browsing Data…, without editing them. The Elytra commands are Copy URL, Pin/Unpin Tab, Add to (or Remove from) Favorites, Move Tab to Space…, Switch to Space…, New Space…, Clear Today, Toggle Sidebar and Close Tab. View Archive and Split with… come with phases 5 and 6.
+- [x] **Commands**: the registry is filled from the application's actions that the window has, as the menus name them, plus the Inspect menu, View History and Clear Browsing Data…, without editing them. The Elytra commands are Copy URL, Pin/Unpin Tab, Add to (or Remove from) Favorites, Move Tab to Space…, Switch to Space…, New Space…, Clear Today, Toggle Sidebar and Close Tab. Split View added its own in phase 6. View Archive comes with phase 5.
 - [x] **`Cmd+L`** opens the bar on the current URL, selected, and Return loads in the current tab. A click on the sidebar's address field does the same, and the field stays a display of the domain.
 - [x] **One search surface**: in the Elytra layout, View ▸ Search Tabs… (`Cmd+Shift+A`) opens the bar on the window's tabs alone. `AllTabsPopover` is unchanged, and the other layouts keep it.
 - Tests: the unit tests above, and `TestElytraUI` cases for `Cmd+T` and switching to a tab, `Cmd+L` and the address field, running commands and the tabs-only mode, and the other layouts' `Cmd+T`.
@@ -103,11 +103,11 @@ Deferred at the user's request. The design stays here for when it is picked up a
 - A timer per window walks Today tabs. It closes those whose last activation is older than the threshold, unless a `DiscardBlocker` applies (audio, capture, unsaved form, and so on). This is separate from discarding: discarding unloads, archiving closes.
 - The archive is `SessionStore`'s closed-unit stack extended with an `Origin::Archived` and a longer retention, or a dedicated table. Add `about:archive` (copy `history.html`), searchable, with restore into the current space. Also a "View Archive" command.
 
-### Phase 6: Split View
+### Phase 6: Split View (done)
 
-- A `SidebarItem` / live group of kind `Split` holds 2 to 4 tabs. The page area shows a `SplitContainer` (`QSplitter` grid) in place of a single `Tab` in `m_stacked_widget`.
-- The focused pane drives `m_toolbar->bind(...)` and the address display. The sidebar row shows the split as one row with segments.
-- **Risks**: reparenting `Tab` between the stack and splitters; several visible native page surfaces (`PageHostMac.mm`, `NativeWindowContainer`); find-in-page, DevTools and the accessibility tree each assume one current tab. Spike the native page hosting first.
+- See [ElytraLayout.md](ElytraLayout.md#split-view). The spike found that neither a `SplitContainer` nor reparenting is needed: the panes are ordinary tabs next to each other in the strip, which stay in `m_stacked_widget` and are placed there side by side. So the current tab is the focused pane, and find in page, DevTools and the rest needed no changes. Each pane's page has a page host of its own, as Peek proved.
+- The splits are kept by session tab in the sidebar store's schema version 4, not as items of the kind `Split`, as only Today tabs can be panes.
+- **Open**: pinned splits, which would use `SidebarItemKind::Split`; rearranging panes by dragging their segments; and a split coming back when a closed pane is reopened.
 
 ### Phase 7: Peek and the mini window
 
@@ -132,7 +132,7 @@ Deferred at the user's request. The design stays here for when it is picked up a
 4. ~~Spaces (model, switcher, shortcuts, move tab), then theming.~~ Done.
 5. ~~Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).~~ Done.
 6. Auto-archive and `about:archive`. Deferred at the user's request.
-7. Split View spike, then implementation.
+7. ~~Split View spike, then implementation.~~ Done.
 8. ~~Peek~~ (done), then the mini window.
 
 ## 6. Upstream compatibility
