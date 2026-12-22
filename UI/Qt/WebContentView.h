@@ -152,6 +152,8 @@ public:
     bool is_shown_by_page_host() const;
     // Gives the view a page host that shows nothing but the view.
     void show_in_page_host_of_its_own();
+    // Elytra: Once the view has joined another page host.
+    void leave_page_host_of_its_own() { m_page_host_of_its_own.clear(); }
 
     void set_viewport_rect(Gfx::IntRect);
     void push_viewport_size();

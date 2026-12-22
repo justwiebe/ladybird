@@ -51,6 +51,7 @@ class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
 // Elytra:
+class ElytraPeek;
 class ElytraSidebar;
 class ElytraSpaces;
 
@@ -226,6 +227,10 @@ public:
     // Elytra: The Elytra layout's Favorites and pinned items, and the spaces the window shows.
     ElytraSidebar& elytra_sidebar() const { return *m_elytra_sidebar; }
     ElytraSpaces& elytra_spaces() const { return *m_elytra_spaces; }
+    ElytraPeek& elytra_peek() const { return *m_elytra_peek; }
+    // The tab whose page is in front, which the browser's commands act on: the Peek over the current tab, or else the
+    // current tab.
+    Tab* front_tab() const;
 
     Tab& create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation, Optional<SessionStore::ReopenedTab> = {});
     // A tab opened in the background waits to load until it's selected, or until the background tab loader gets to it.
@@ -276,6 +281,9 @@ public:
             if (auto* tab = m_tabs_container->tab(i); tab->is_loaded())
                 callback(*tab);
         }
+        // Elytra: The Peeks are in the window too, though not in the strip.
+        for (auto* tab : elytra_peek_tabs())
+            callback(*tab);
     }
 
     void update_tabs_display();
@@ -398,7 +406,10 @@ private:
     void pinned_state_changed(Tab&);
 
     // Elytra:
+    friend class ElytraPeek;
     friend class ElytraSidebar;
+    Vector<Tab*> elytra_peek_tabs() const;
+    ElytraPeek* m_elytra_peek { nullptr };
     ElytraSidebar* m_elytra_sidebar { nullptr };
     ElytraSpaces* m_elytra_spaces { nullptr };
 

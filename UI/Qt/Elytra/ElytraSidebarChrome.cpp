@@ -300,15 +300,20 @@ void ElytraSidebarChrome::update_sidebar_shadow()
 void ElytraSidebarChrome::update_page_card()
 {
     auto& tab_widget = m_tab_widget;
-    // NB: Like the sidebar, the card's margin is hidden with it, and the page fills the window.
-    auto is_card = is_elytra_layout() && tab_widget.m_tab_bar_visible && !m_sidebar_hidden;
-    auto margin = is_card ? PAGE_CARD_MARGIN : 0;
+    auto margin = page_corner_radius() > 0 ? PAGE_CARD_MARGIN : 0;
     if (tab_widget.m_page_row)
         tab_widget.m_page_row->setContentsMargins(margin, margin, margin, margin);
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
-    tab_widget.m_page_host->set_corner_radius(is_card ? PAGE_CARD_RADIUS : 0);
+    tab_widget.m_page_host->set_corner_radius(page_corner_radius());
 #endif
     tab_widget.m_page_column->update();
+}
+
+// NB: Like the sidebar, the card's margin is hidden with it, and the page fills the window.
+qreal ElytraSidebarChrome::page_corner_radius() const
+{
+    auto is_card = is_elytra_layout() && m_tab_widget.m_tab_bar_visible && !m_sidebar_hidden;
+    return is_card ? PAGE_CARD_RADIUS : 0;
 }
 
 // The page card's margin is in the sidebar's color.

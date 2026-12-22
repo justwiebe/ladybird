@@ -70,6 +70,7 @@
 #include <UI/Qt/CompositorLayersWindow.h>
 #include <UI/Qt/DownloadsPage.h>
 // Elytra:
+#include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/EventLoopImplementationQt.h>
 #include <UI/Qt/ExtensionWindow.h>
@@ -2565,6 +2566,11 @@ BrowserWindow* Application::window_of_view(u64 view_id) const
     for (auto* window : visible_browser_windows_active_first(m_active_window)) {
         if (window->tab_for_view(*view))
             return window;
+        // Elytra: A Peek belongs to the window of the tab under it.
+        for (auto* tab : window->elytra_peek().tabs()) {
+            if (&tab->view() == view)
+                return window;
+        }
     }
     return nullptr;
 }

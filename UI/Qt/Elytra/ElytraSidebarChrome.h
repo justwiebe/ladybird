@@ -63,6 +63,7 @@ public:
     void update_edge_watcher_and_window_controls();
     void update_sidebar_shadow();
     void update_page_card();
+    qreal page_corner_radius() const;
     void paint_page_card_margin(QObject* watched, QEvent*);
     QColor page_edge_divider(QColor divider) const;
     void update_toolbar();

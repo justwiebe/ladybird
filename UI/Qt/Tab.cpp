@@ -25,6 +25,7 @@
 #include <UI/Qt/ChromeStyle.h>
 // Elytra:
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
+#include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/HubConnection.h>
@@ -285,6 +286,9 @@ void Tab::initialize(Optional<u64> hub_view_id)
     view().set_current_tab_of_window(m_window->current_tab() == this);
 
     view().on_close = [this] {
+        // Elytra: A Peek isn't in the strip.
+        if (m_window->elytra_peek().close(*this))
+            return;
         auto index = tab_index();
         if (index < 0)
             return;
@@ -1398,8 +1402,12 @@ void Tab::request_close()
         return;
     }
 
-    if (m_page_dialogs->request_close())
+    if (m_page_dialogs->request_close()) {
+        // Elytra: A Peek isn't in the strip.
+        if (m_window->elytra_peek().close(*this))
+            return;
         m_window->definitely_close_tab(tab_index());
+    }
 }
 
 void Tab::request_window_close_preflight(Function<void(bool)> on_complete)

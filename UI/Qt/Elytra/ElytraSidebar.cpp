@@ -11,6 +11,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
+#include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
@@ -21,6 +22,7 @@
 #include <UI/Qt/TabBar.h>
 
 #include <QAction>
+#include <QApplication>
 #include <QBuffer>
 #include <QInputDialog>
 #include <QKeySequence>
@@ -410,6 +412,7 @@ void ElytraSidebar::sync_with_sidebar_store()
         m_window.update_tab_close_button(*tabs_container.tab(i));
     tabs_container.tab_bar()->elytra_sections().items_changed();
     tabs_container.update_tab_layout();
+    m_window.elytra_peek().update_link_policies();
 }
 
 void ElytraSidebar::set_tab_favorite(Tab& tab, bool favorite)
@@ -474,6 +477,10 @@ void ElytraSidebar::set_pinned_url_to_current_page(Tab& tab)
     store.set_title(item_id, ak_string_from_qstring(tab.title()));
     store.set_icon(item_id, favicon_png_of(tab.favicon()));
     m_window.m_tabs_container->tab_bar()->elytra_sections().items_changed();
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = as_if<BrowserWindow>(widget))
+            window->elytra_peek().update_link_policies();
+    }
 }
 
 // The tab lands where it was dropped: among the Favorites or the pinned items, which pins it, or among Today's tabs,

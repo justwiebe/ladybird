@@ -203,7 +203,8 @@ public:
 
     // The page that the user looks at, in the current tab of the active window, or in a window of an extension.
     WebContentView* active_view() const;
-    Tab* active_tab() const { return m_active_window ? m_active_window->current_tab() : nullptr; }
+    // Elytra: A Peek over the window's current tab is in front of it.
+    Tab* active_tab() const { return m_active_window ? m_active_window->front_tab() : nullptr; }
     void update_reopen_recently_closed_actions() const;
     void update_actions_for_active_view() const;
     void update_vertical_tabs_action() const;

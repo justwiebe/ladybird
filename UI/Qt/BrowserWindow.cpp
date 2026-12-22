@@ -27,6 +27,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/DevToolsBanner.h>
 // Elytra:
+#include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
@@ -537,6 +538,7 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     });
     // Elytra:
     m_elytra_spaces = new ElytraSpaces(*this);
+    m_elytra_peek = new ElytraPeek(*this);
 
     if (hub_view_id.has_value()) {
         create_new_tab(Web::HTML::ActivateTab::Yes, hub_view_id);
@@ -853,6 +855,8 @@ void BrowserWindow::update_tabs_display()
     m_tabs_container->tab_bar()->set_horizontal_tab_min_width_preset(settings.horizontal_tab_min_width_preset);
     // Elytra:
     m_elytra_sidebar->sync_with_sidebar_store();
+    if (m_elytra_peek)
+        m_elytra_peek->did_take_up_layout();
 }
 
 void BrowserWindow::toggle_sidebar()
@@ -1049,14 +1053,16 @@ FullscreenMode& BrowserWindow::fullscreen_mode()
 // NB: Only the current tab can have the pointer locked, as the others have no focus.
 Optional<QString> BrowserWindow::pointer_lock_host() const
 {
-    if (!m_current_tab)
+    // Elytra: A Peek over the current tab has the focus instead.
+    auto* tab = front_tab();
+    if (!tab)
         return {};
-    return m_current_tab->view().pointer_lock_host();
+    return tab->view().pointer_lock_host();
 }
 
 void BrowserWindow::did_change_pointer_lock(Tab& tab)
 {
-    if (&tab == m_current_tab)
+    if (&tab == front_tab())
         update_pointer_lock_toast();
 }
 
@@ -1074,7 +1080,7 @@ void BrowserWindow::update_pointer_lock_toast()
     }
     if (host.has_value()) {
         m_toast->set_notice(*host, ExclusiveAccessToast::Notice::PointerLock);
-        m_toast->animate_show(&m_current_tab->view());
+        m_toast->animate_show(&front_tab()->view());
     } else if (m_toast->notice() == ExclusiveAccessToast::Notice::PointerLock) {
         m_toast->hide();
     }
@@ -1243,6 +1249,22 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
         else
             create_new_tab(activate_tab, hub_view_id);
     };
+    // Elytra:
+    m_elytra_peek->did_get_view_of(*tab);
+}
+
+// Elytra:
+Tab* BrowserWindow::front_tab() const
+{
+    if (auto* peek = m_elytra_peek ? m_elytra_peek->shown_tab() : nullptr)
+        return peek;
+    return m_current_tab;
+}
+
+// Elytra:
+Vector<Tab*> BrowserWindow::elytra_peek_tabs() const
+{
+    return m_elytra_peek ? m_elytra_peek->tabs() : Vector<Tab*> {};
 }
 
 void BrowserWindow::open_popup_window(Web::HTML::WebViewHints const& hints, WebView::IsPrivate is_private, u64 hub_view_id, QScreen const& opener_screen)
@@ -1259,6 +1281,8 @@ void BrowserWindow::open_popup_window(Web::HTML::WebViewHints const& hints, WebV
 
 void BrowserWindow::uninitialize_tab(Tab* tab)
 {
+    // Elytra:
+    m_elytra_peek->will_let_go_of(*tab);
     QObject::disconnect(tab, nullptr, this, nullptr);
     if (tab->is_loaded())
         QObject::disconnect(&tab->view(), nullptr, this, nullptr);
@@ -2207,12 +2231,14 @@ void BrowserWindow::show_all_tabs()
 
 void BrowserWindow::move_focus_between_chrome_and_page()
 {
-    if (!m_current_tab)
+    // Elytra: The page in front can be a Peek.
+    auto* tab = front_tab();
+    if (!tab)
         return;
-    if (m_current_tab->view().hasFocus())
-        m_current_tab->focus_location_editor();
+    if (tab->view().hasFocus())
+        tab->focus_location_editor();
     else
-        m_current_tab->view().setFocus(Qt::ShortcutFocusReason);
+        tab->view().setFocus(Qt::ShortcutFocusReason);
 }
 
 void BrowserWindow::open_next_tab()
@@ -2239,10 +2265,9 @@ void BrowserWindow::open_previous_tab()
 
 void BrowserWindow::show_find_in_page()
 {
-    if (!m_current_tab)
-        return;
-
-    m_current_tab->show_find_in_page();
+    // Elytra: The page in front can be a Peek.
+    if (auto* tab = front_tab())
+        tab->show_find_in_page();
 }
 
 QRect BrowserWindow::rect_fitted_into(QRect rect, QRect const& bounds)
