@@ -231,12 +231,21 @@ bool ElytraSidebarChrome::sidebar_is_held_out() const
         return false;
     if (QApplication::activePopupWidget())
         return true;
+    // NB: The tab bar takes the pointer's events while one of its tabs is dragged, so it stays until the drop.
+    if (auto* dragged_tab = TabBar::dragged_tab(); dragged_tab && tab_widget.index_of(dragged_tab) >= 0)
+        return true;
     if (tab_widget.m_all_tabs_popover && tab_widget.m_all_tabs_popover->isVisible())
         return true;
     if (tab_widget.m_toolbar->location_edit_has_focus())
         return true;
     auto* focus_widget = QApplication::focusWidget();
     return focus_widget && tab_widget.m_vertical_tab_bar_column->isAncestorOf(focus_widget);
+}
+
+bool ElytraSidebarChrome::sidebar_covers(QPoint global_position) const
+{
+    auto& column = *m_tab_widget.m_vertical_tab_bar_column;
+    return sidebar_is_hidden() && m_tab_widget.m_vertical_tabs_hover_expanded && column.isVisible() && column.rect().contains(column.mapFromGlobal(global_position));
 }
 
 // A key that goes to the address field brings the hidden sidebar out at once.

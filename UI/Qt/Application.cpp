@@ -72,6 +72,7 @@
 // Elytra:
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/EventLoopImplementationQt.h>
 #include <UI/Qt/ExtensionWindow.h>
 #include <UI/Qt/ExternalURLHandler.h>
@@ -2652,6 +2653,10 @@ void Application::open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescri
         const_cast<Application&>(*this).new_window({ move(url) }, {}, BrowserWindow::IsPopupWindow::No, is_private, {}, ShowWindow::Yes, move(navigation));
         return;
     }
+
+    // Elytra: Open Link in Split View
+    if (window->elytra_splits().take_navigation(source_view_id, navigation))
+        return;
 
     // NB: Only a plain HTTP(S) GET waits to load in the background, as other navigations may need their source
     //     document, and a session restore or a duplicated tab could not repeat a POST.

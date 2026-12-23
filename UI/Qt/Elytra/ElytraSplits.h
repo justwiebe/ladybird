@@ -6,10 +6,13 @@
 
 #pragma once
 
+#include <AK/Function.h>
 #include <AK/Optional.h>
 #include <AK/Span.h>
 #include <AK/Types.h>
 #include <AK/Vector.h>
+#include <LibURL/URL.h>
+#include <LibWebCommon/Forward.h>
 
 #include <QKeySequence>
 #include <QObject>
@@ -25,6 +28,7 @@ namespace Ladybird {
 
 class BrowserWindow;
 class ElytraSplitDivider;
+class RemoteView;
 class ElytraSplitDraggedCard;
 class ElytraSplitDropZone;
 class Tab;
@@ -103,7 +107,13 @@ public:
     bool shows_split() const { return m_shows_split; }
     void paint_focus(QPainter&, QWidget const& page_column) const;
 
-    // Dragging a tab from the sidebar over the page: its left and right edges take the tab as a pane.
+    // Open Link in Split View: the link opens as one in a new tab does, and the new tab's navigation is taken as it
+    // arrives from the Hub. Returns whether it was.
+    void open_link_beside(u64 source_view_id, URL::URL const&, Function<void()> const& open_link_in_new_tab);
+    bool can_open_link_beside(u64 source_view_id) const;
+    bool take_navigation(Optional<u64> source_view_id, Web::HTML::PreparedNavigationDescriptor&);
+
+    // Dragging a tab from the sidebar over the page: its left and right halves take the tab as a pane.
     bool update_page_drag(Tab& dragged_tab, QPoint global_position, QPixmap const& card, QPoint card_hot_spot);
     bool drop_on_page(Tab& dragged_tab, QPoint global_position);
     void end_page_drag();
@@ -148,6 +158,7 @@ private:
     void focus_pane(Tab&);
     void focus_did_change(QWidget*);
     Tab* drop_partner_for(Tab& dragged_tab) const;
+    Tab* tab_of_view(u64 view_id) const;
     Optional<Side> drop_side_at(QPoint global_position) const;
 
     BrowserWindow& m_window;
@@ -164,6 +175,13 @@ private:
     Vector<int> m_lengths_before_drag;
     ElytraSplitDropZone* m_drop_zone { nullptr };
     ElytraSplitDraggedCard* m_dragged_card { nullptr };
+    struct ExpectedLink {
+        u64 source_view_id { 0 };
+        URL::URL url;
+    };
+    Optional<ExpectedLink> m_expected_link;
 };
+
+void add_open_link_in_split_view_action(QMenu&, RemoteView const&, URL::URL const&, Function<void()> open_link_in_new_tab);
 
 }

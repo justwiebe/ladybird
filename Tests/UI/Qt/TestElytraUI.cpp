@@ -34,13 +34,16 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QCursor>
 #include <QFontMetricsF>
 #include <QImage>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QTimer>
 #include <QToolButton>
 #include <QtCore/qtestsupport_core.h>
 
@@ -1908,7 +1911,9 @@ TEST_CASE(elytra_splits_are_made_from_the_tab_menu_and_by_a_drop_on_the_page)
     VERIFY(open_action);
     EXPECT(open_action->isVisible() && open_action->isEnabled());
     EXPECT(!action_of(b, "Separate Split")->isVisible());
-    EXPECT(!action_of(a, "Open in Split View")->isEnabled());
+    EXPECT(!action_of(a, "Open in Split View")->isVisible());
+    EXPECT(action_of(a, "Add Split Pane…")->isVisible() && action_of(a, "Add Split Pane…")->isEnabled());
+    EXPECT(!action_of(b, "Add Split Pane…")->isVisible());
     open_action->trigger();
     EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
     EXPECT(!action_of(b, "Open in Split View")->isVisible());
@@ -1926,9 +1931,9 @@ TEST_CASE(elytra_splits_are_made_from_the_tab_menu_and_by_a_drop_on_the_page)
     auto* drop_zone = window.findChild<QWidget*>("LadybirdElytraSplitDropZone");
     VERIFY(drop_zone);
     EXPECT(drop_zone->isVisible());
+    auto left_zone = drop_zone->geometry();
     EXPECT(splits.update_page_drag(c, middle, {}, {}));
-    EXPECT(!drop_zone->isVisible());
-    EXPECT(!splits.drop_on_page(c, middle));
+    EXPECT(drop_zone->isVisible() && drop_zone->x() > left_zone.right());
     EXPECT(!splits.update_page_drag(c, page_area.mapToGlobal(QPoint(-60, 200)), {}, {}));
     EXPECT(splits.update_page_drag(c, left_edge, {}, {}));
     EXPECT(splits.drop_on_page(c, left_edge));
@@ -1989,6 +1994,94 @@ TEST_CASE(elytra_tab_dragged_from_the_sidebar_splits_at_the_edges_of_the_page)
     EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &b, &a, &c }));
     EXPECT_EQ(window.current_tab(), &b);
     EXPECT_EQ(window.tab_count(), 3);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_link_opens_in_a_split)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/links"sv });
+    auto& splits = window.elytra_splits();
+    auto& links = *window.tab_at(1);
+    window.activate_tab(1);
+
+    auto position = links.view().rect().center();
+    // NB: The menu runs an event loop of its own until it closes.
+    QPointer<QAction> open_action;
+    QTimer menu_timer;
+    QObject::connect(&menu_timer, &QTimer::timeout, &window, [&] {
+        auto* menu = as_if<QMenu>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        menu_timer.stop();
+        for (auto* action : menu->actions()) {
+            if (action->text().remove('&') == "Open Link in Split View")
+                open_action = action;
+        }
+        if (open_action)
+            open_action->trigger();
+        menu->close();
+    });
+    menu_timer.start(20);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, position, links.view().mapToGlobal(position));
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(position), QPointF(links.view().mapToGlobal(position)), Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    QApplication::sendEvent(&links.view(), &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(position), QPointF(links.view().mapToGlobal(position)), Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(&links.view(), &release);
+    QApplication::sendEvent(&links.view(), &event);
+    VERIFY(QTest::qWaitFor([&] { return splits.is_in_split(links); }));
+    EXPECT_EQ(window.tab_count(), 3);
+    auto& opened = *splits.panes_of(links)[1];
+    EXPECT_EQ(window.current_tab(), &opened);
+    EXPECT(QTest::qWaitFor([&] { return opened.url().serialize_path() == "/plain"sv; }));
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_hidden_sidebar_stays_out_and_takes_drops_during_a_drag)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& tab_bar = *window.tab_widget().tab_bar();
+    auto& chrome = window.tab_widget().elytra_chrome();
+    chrome.set_vertical_tabs_expanded(false);
+    // NB: The sidebar slides away again without the pointer over it, and has its place once it is all the way out.
+    QCursor::setPos(window.tab_widget().mapToGlobal(QPoint(3, 300)));
+    chrome.reveal_hidden_sidebar();
+    QTest::qWait(300);
+
+    auto send = [&](QEvent::Type type, QPoint global_position, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        QCursor::setPos(global_position);
+        QMouseEvent event(type, tab_bar.mapFromGlobal(QPointF(global_position)), QPointF(global_position), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(&tab_bar, &event);
+    };
+    auto start = tab_bar.mapToGlobal(tab_bar.elytra_sections().rect_of_tab(1).center());
+    EXPECT(chrome.sidebar_covers(start));
+    send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    send(QEvent::MouseMove, start + QPoint(0, QApplication::startDragDistance() + 4), Qt::NoButton, Qt::LeftButton);
+    EXPECT_EQ(TabBar::dragged_tab(), &b);
+    auto* drop_zone = window.findChild<QWidget*>("LadybirdElytraSplitDropZone");
+    EXPECT(!drop_zone || !drop_zone->isVisible());
+    EXPECT_EQ(window.current_tab(), &b);
+
+    auto& page_area = *b.parentWidget();
+    auto right = page_area.mapToGlobal(QPoint(page_area.width() - 20, 300));
+    send(QEvent::MouseMove, right, Qt::NoButton, Qt::LeftButton);
+    QTest::qWait(500);
+    EXPECT(chrome.sidebar_is_held_out());
+    EXPECT(tab_bar.isVisible());
+    EXPECT_EQ(TabBar::dragged_tab(), &b);
+    send(QEvent::MouseButtonRelease, right, Qt::LeftButton, Qt::NoButton);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
+    EXPECT(!chrome.sidebar_is_held_out());
 
     close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);

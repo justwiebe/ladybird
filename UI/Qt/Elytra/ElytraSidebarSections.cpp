@@ -726,10 +726,7 @@ bool ElytraSidebarSections::handle_drop(QMouseEvent& event)
         m_tab_bar.clear_drop_preview();
         event.accept();
         auto global_position = m_tab_bar.mapToGlobal(event.pos());
-        // Away from the page's edges, the tab gets a window of its own, as elsewhere outside the sidebar.
-        auto& window = *as_if<BrowserWindow>(m_tab_bar.window());
-        if (!splits()->drop_on_page(*dragged_tab, global_position) && window.tab_count() > 1)
-            window.detach_tab_to_new_window(window.tab_index(dragged_tab), global_position);
+        splits()->drop_on_page(*dragged_tab, global_position);
         return true;
     }
     if (!is_shown())

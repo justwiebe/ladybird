@@ -61,6 +61,8 @@ public:
     bool pointer_is_at_hidden_sidebar_edge() const;
     // The sidebar that slid out stays while something in it is in use: a menu or panel it opened, or its address field.
     bool sidebar_is_held_out() const;
+    // Whether the hidden sidebar is out over the page there.
+    bool sidebar_covers(QPoint global_position) const;
     Optional<int> hidden_sidebar_width() const;
     Optional<QRect> hidden_sidebar_rect(int width) const;
     Optional<int> hidden_sidebar_overlap() const;

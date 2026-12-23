@@ -12,6 +12,7 @@
 #include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/ContextMenus.h>
+#include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Menu.h>
 #include <UI/Qt/StringUtils.h>
@@ -86,6 +87,8 @@ static void add_link_actions(QMenu& menu, RemoteView& view, ContextMenuRequest c
     }();
 
     add_menu_action(menu, "Open Link in New Tab"sv, do_navigation_action(view_id, request.id, ContextMenuNavigationTarget::Link, ContextMenuNavigationAction::OpenInNewTab));
+    // Elytra:
+    add_open_link_in_split_view_action(menu, view, url, do_navigation_action(view_id, request.id, ContextMenuNavigationTarget::Link, ContextMenuNavigationAction::OpenInNewTab));
     if (view.is_private() == WebView::IsPrivate::No)
         add_menu_action(menu, "Open Link in New Window"sv, do_navigation_action(view_id, request.id, ContextMenuNavigationTarget::Link, ContextMenuNavigationAction::OpenInNewWindow));
     if (Application::the().supports_private_browsing_windows())

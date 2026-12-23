@@ -9,6 +9,7 @@
 #include <AK/ScopeGuard.h>
 #include <AK/TemporaryChange.h>
 #include <LibWebView/SidebarStore.h>
+#include <LibWebView/URL.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BackgroundTabLoader.h>
 #include <UI/Qt/BrowserWindow.h>
@@ -19,6 +20,7 @@
 #include <UI/Qt/Elytra/ElytraSpaces.h>
 #include <UI/Qt/Elytra/ElytraSplits.h>
 #include <UI/Qt/HiddenPageSizing.h>
+#include <UI/Qt/Menu.h>
 #include <UI/Qt/PageHost.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/TabBar.h>
@@ -47,8 +49,6 @@ namespace Ladybird {
 static constexpr i64 TOTAL_SHARE = 10000;
 static constexpr qreal FOCUS_OUTLINE_WIDTH = 2;
 static constexpr qreal FOCUS_OUTLINE_OPACITY = 0.7;
-// How much of the page's width at either edge takes a tab that is dropped there as a pane.
-static constexpr qreal DROP_ZONE_PORTION = 0.3;
 
 Vector<int> elytra_pane_lengths(int length, ReadonlySpan<i64> shares, int gap, int minimum)
 {
@@ -438,17 +438,73 @@ void ElytraSplits::add_to_tab_context_menu(Tab& tab, QMenu& menu, QAction* befor
         if (target_tab)
             separate(*target_tab);
     });
+    auto* add_pane_action = new QAction("Add Split &Pane…", &menu);
+    connect(add_pane_action, &QAction::triggered, this, [this] {
+        // NB: The bar would close again as the menu gives the focus back.
+        QTimer::singleShot(0, this, [this] { choose_new_pane(); });
+    });
     menu.insertAction(before, open_in_split_action);
+    menu.insertAction(before, add_pane_action);
     menu.insertAction(before, separate_action);
 
-    connect(&menu, &QMenu::aboutToShow, this, [this, target_tab, open_in_split_action, separate_action] {
+    connect(&menu, &QMenu::aboutToShow, this, [this, target_tab, open_in_split_action, add_pane_action, separate_action] {
         if (!target_tab)
             return;
         auto* current = m_window.current_tab();
         auto shares_split_with_current = current && are_in_same_split(*current, *target_tab);
-        open_in_split_action->setVisible(is_available() && !shares_split_with_current);
+        open_in_split_action->setVisible(is_available() && target_tab != current && !shares_split_with_current);
         open_in_split_action->setEnabled(current && can_split(*current, *target_tab));
+        add_pane_action->setVisible(is_available() && target_tab == current);
+        add_pane_action->setEnabled(current && can_add_pane_to(*current));
         separate_action->setVisible(is_available() && is_in_split(*target_tab));
+    });
+}
+
+Tab* ElytraSplits::tab_of_view(u64 view_id) const
+{
+    for (int i = 0; i < m_window.tab_count(); ++i) {
+        if (auto* tab = m_window.tab_at(i); tab && tab->is_loaded() && tab->view().view_id() == view_id)
+            return tab;
+    }
+    return nullptr;
+}
+
+bool ElytraSplits::can_open_link_beside(u64 source_view_id) const
+{
+    auto* tab = tab_of_view(source_view_id);
+    return tab && can_add_pane_to(*tab);
+}
+
+void ElytraSplits::open_link_beside(u64 source_view_id, URL::URL const& url, Function<void()> const& open_link_in_new_tab)
+{
+    m_expected_link = ExpectedLink { source_view_id, url };
+    open_link_in_new_tab();
+}
+
+bool ElytraSplits::take_navigation(Optional<u64> source_view_id, Web::HTML::PreparedNavigationDescriptor& navigation)
+{
+    if (!m_expected_link.has_value() || source_view_id != m_expected_link->source_view_id || navigation.url != m_expected_link->url)
+        return false;
+    m_expected_link.clear();
+    auto* source = tab_of_view(*source_view_id);
+    if (!source || !can_add_pane_to(*source))
+        return false;
+    auto& tab = m_window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    split(*source, tab);
+    tab.view().load(AK::move(navigation));
+    return true;
+}
+
+void add_open_link_in_split_view_action(QMenu& menu, RemoteView const& view, URL::URL const& url, Function<void()> open_link_in_new_tab)
+{
+    auto view_id = view.view_id();
+    // NB: The menu is a child of the view.
+    QPointer<BrowserWindow> window = as_if<BrowserWindow>(menu.parentWidget()->window());
+    if (!window || !WebView::is_url_handled_internally(url) || !window->elytra_splits().can_open_link_beside(view_id))
+        return;
+    add_menu_action(menu, "Open Link in Split View"sv, [window, view_id, url, open_link_in_new_tab = AK::move(open_link_in_new_tab)] {
+        if (window)
+            window->elytra_splits().open_link_beside(view_id, url, open_link_in_new_tab);
     });
 }
 
@@ -977,19 +1033,18 @@ Optional<ElytraSplits::Side> ElytraSplits::drop_side_at(QPoint global_position) 
     auto position = stack.mapFromGlobal(global_position);
     if (!stack.rect().contains(position))
         return {};
-    auto zone_width = stack.width() * DROP_ZONE_PORTION;
-    if (position.x() < zone_width)
-        return Side::Before;
-    if (position.x() >= stack.width() - zone_width)
-        return Side::After;
-    return {};
+    // The hidden sidebar lies over the page while it is out, and takes the drops on it itself.
+    if (m_window.tab_widget().elytra_chrome().sidebar_covers(global_position))
+        return {};
+    return position.x() < stack.width() / 2 ? Side::Before : Side::After;
 }
 
 bool ElytraSplits::update_page_drag(Tab& dragged_tab, QPoint global_position, [[maybe_unused]] QPixmap const& card, [[maybe_unused]] QPoint card_hot_spot)
 {
     auto& stack = *m_window.tab_widget().m_stacked_widget;
     auto* partner = drop_partner_for(dragged_tab);
-    if (!partner || !stack.rect().contains(stack.mapFromGlobal(global_position))) {
+    auto side = drop_side_at(global_position);
+    if (!partner || !side.has_value()) {
         end_page_drag();
         return false;
     }
@@ -1004,17 +1059,14 @@ bool ElytraSplits::update_page_drag(Tab& dragged_tab, QPoint global_position, [[
     }
 #endif
 
-    auto side = drop_side_at(global_position);
-    if (!side.has_value()) {
-        if (m_drop_zone)
-            m_drop_zone->hide();
-        return true;
-    }
     if (!m_drop_zone)
         m_drop_zone = new ElytraSplitDropZone(m_window.tab_widget());
     QRect zone { stack.mapTo(&m_window.tab_widget(), QPoint(0, 0)), QSize(stack.width() / 2, stack.height()) };
     if (*side == Side::After)
         zone.translate(stack.width() - zone.width(), 0);
+    // NB: The sidebar that is out over the page stays above the zone.
+    if (auto covered_width = m_window.tab_widget().elytra_chrome().hidden_sidebar_width().value_or(0); covered_width > 0)
+        zone.setLeft(max(zone.left(), covered_width));
     m_drop_zone->setGeometry(zone.adjusted(PANE_GAP, PANE_GAP, -PANE_GAP, -PANE_GAP));
     m_drop_zone->show();
     m_drop_zone->raise();
