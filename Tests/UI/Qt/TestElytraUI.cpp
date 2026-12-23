@@ -1994,6 +1994,51 @@ TEST_CASE(elytra_tab_dragged_from_the_sidebar_splits_at_the_edges_of_the_page)
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
+TEST_CASE(elytra_tab_dropped_on_another_tab_splits_with_it)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    auto& tab_bar = *window.tab_widget().tab_bar();
+    auto rect_of = [&](Tab& tab) { return tab_bar.elytra_sections().rect_of_tab(window.tab_index(&tab)); };
+    auto send = [&](QEvent::Type type, QPoint position, Qt::MouseButton button, Qt::MouseButtons buttons) {
+        auto global_position = tab_bar.mapToGlobal(position);
+        QCursor::setPos(global_position);
+        QMouseEvent event(type, QPointF(position), QPointF(global_position), button, buttons, Qt::NoModifier);
+        QApplication::sendEvent(&tab_bar, &event);
+    };
+    auto drag = [&](Tab& tab, QPoint destination) {
+        auto start = rect_of(tab).center();
+        send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseMove, start + QPoint(0, QApplication::startDragDistance() + 4), Qt::NoButton, Qt::LeftButton);
+        EXPECT_EQ(TabBar::dragged_tab(), &tab);
+        send(QEvent::MouseMove, destination, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, destination, Qt::LeftButton, Qt::NoButton);
+        EXPECT(!TabBar::dragged_tab());
+    };
+
+    // Near the edge of a row, the tab still goes between the rows.
+    drag(c, { rect_of(a).center().x(), rect_of(a).top() + 2 });
+    EXPECT(!splits.has_splits());
+    EXPECT_EQ(window.tab_at(0), &c);
+
+    drag(c, rect_of(a).center());
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &c }));
+    EXPECT_EQ(window.current_tab(), &c);
+
+    // A split's row takes the tab as a pane after the one it was dropped on.
+    drag(b, rect_of(a).center());
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b, &c }));
+    EXPECT_EQ(window.tab_count(), 3);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
 TEST_CASE(elytra_split_moves_to_another_space_whole)
 {
     set_sidebar_layout(WebView::SidebarLayout::Elytra);

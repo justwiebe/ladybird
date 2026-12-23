@@ -444,6 +444,39 @@ Optional<SidebarDropTarget> ElytraSidebarSections::drop_target_at(QPoint positio
     return SidebarDropTarget { .section = SidebarDropTarget::Section::Today, .parent_folder_id = {}, .index = static_cast<size_t>(tab_index - sections.pinned_end) };
 }
 
+// NB: Dropped near the edges of the row, the tab goes between the rows instead. A pane that is dragged moves its whole split.
+//     A tab that has come loose from the strip lands between the rows, too.
+Tab* ElytraSidebarSections::split_target_at(QPoint position) const
+{
+    auto* splits = this->splits();
+    auto* dragged_tab = TabBar::dragged_tab();
+    if (!is_shown() || !m_tab_bar.m_strip_drag_card || !splits || !dragged_tab || splits->is_in_split(*dragged_tab))
+        return nullptr;
+    auto index = m_tab_bar.tab_index_at(position);
+    auto row = today_row_of_tab(index);
+    auto* target = tab(index);
+    if (!row.has_value() || !target || !splits->can_split(*target, *dragged_tab))
+        return nullptr;
+    auto rect = today_row_rect(*row);
+    auto edge = rect.height() / 4;
+    return rect.adjusted(0, edge, 0, -edge).contains(position) ? target : nullptr;
+}
+
+void ElytraSidebarSections::paint_split_target(QPainter& painter) const
+{
+    auto row = m_tab_bar.m_tab_widget ? today_row_of_tab(m_tab_bar.m_tab_widget->index_of(m_split_target)) : Optional<size_t> {};
+    if (!row.has_value())
+        return;
+    auto fill = Theme::accent();
+    fill.setAlpha(64);
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(fill);
+    painter.setPen(QPen(Theme::accent(), 2));
+    painter.drawRoundedRect(metrics().card_shape_rect_f(QRectF(today_row_rect(*row))).adjusted(1, 1, -1, -1), metrics().row_radius - 1, metrics().row_radius - 1);
+    painter.restore();
+}
+
 // Folders, the divider and its Clear button, the back arrow of a pinned tab off its site, and where a dragged tab lands.
 void ElytraSidebarSections::paint(QPainter& painter, QRect const& clip)
 {
@@ -527,6 +560,8 @@ void ElytraSidebarSections::paint(QPainter& painter, QRect const& clip)
     }
 
     // A line marks where a dragged tab lands, or the folder it lands at the end of.
+    if (m_split_target)
+        paint_split_target(painter);
     if (m_drop_target.has_value())
         paint_drop_marker(painter);
 
@@ -699,6 +734,13 @@ bool ElytraSidebarSections::handle_drop(QMouseEvent& event)
     }
     if (!is_shown())
         return false;
+    if (auto* split_target = split_target_at(event.pos())) {
+        m_tab_bar.end_strip_drag();
+        m_tab_bar.clear_drop_preview();
+        splits()->split(*split_target, *dragged_tab);
+        event.accept();
+        return true;
+    }
     auto target = drop_target_at(event.pos(), false);
     m_tab_bar.end_strip_drag();
     m_tab_bar.clear_drop_preview();
@@ -754,9 +796,11 @@ bool ElytraSidebarSections::update_drop_preview(QPoint position)
 {
     if (!is_shown())
         return false;
-    auto target = drop_target_at(position, !m_tab_bar.dragged_tab_index().has_value());
-    if (target != m_drop_target) {
+    auto* split_target = split_target_at(position);
+    auto target = split_target ? Optional<SidebarDropTarget> {} : drop_target_at(position, !m_tab_bar.dragged_tab_index().has_value());
+    if (target != m_drop_target || split_target != m_split_target) {
         m_drop_target = target;
+        m_split_target = split_target;
         m_tab_bar.update();
     }
     return true;
@@ -764,9 +808,9 @@ bool ElytraSidebarSections::update_drop_preview(QPoint position)
 
 void ElytraSidebarSections::hide_drop_marker()
 {
-    if (!m_drop_target.has_value())
+    if (!m_drop_target.has_value() && !m_split_target)
         return;
-    m_drop_target = {};
+    forget_drop_target();
     m_tab_bar.update();
 }
 

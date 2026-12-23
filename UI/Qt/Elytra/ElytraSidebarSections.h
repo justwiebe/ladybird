@@ -15,6 +15,7 @@
 
 #include <QObject>
 #include <QPoint>
+#include <QPointer>
 #include <QRect>
 
 class QContextMenuEvent;
@@ -101,7 +102,11 @@ public:
     Optional<int> drop_slot_at(QPoint) const;
     bool update_drop_preview(QPoint);
     void hide_drop_marker();
-    void forget_drop_target() { m_drop_target = {}; }
+    void forget_drop_target()
+    {
+        m_drop_target = {};
+        m_split_target = nullptr;
+    }
     // A Favorite or pinned item lives in every window's sidebar, so a drag keeps it in this one.
     bool keeps_dragged_tab(Tab const&) const;
     // A tab in a collapsed folder has no place, so neither do its buttons.
@@ -148,6 +153,9 @@ private:
     QRect back_button_rect(int index) const;
     Optional<Row const&> folder_at(QPoint) const;
     Optional<SidebarDropTarget> drop_target_at(QPoint, bool incoming) const;
+    // The tab that the dragged tab would share a split with, dropped on the middle of its row.
+    Tab* split_target_at(QPoint) const;
+    void paint_split_target(QPainter&) const;
     void paint_drop_marker(QPainter&);
     Tab* tab(int index) const;
     ElytraSplits* splits() const;
@@ -157,6 +165,7 @@ private:
     WebView::SidebarSpaceId m_space_id { WebView::DEFAULT_SIDEBAR_SPACE_ID };
     mutable Optional<Sections> m_sections;
     Optional<SidebarDropTarget> m_drop_target;
+    QPointer<Tab> m_split_target;
     Optional<WebView::SidebarItemId> m_hovered_folder;
     bool m_clear_button_hovered { false };
 };

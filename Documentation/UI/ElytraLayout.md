@@ -206,6 +206,7 @@ A split shows two to four tabs of a window together, and is one row of the sideb
 - The Command Bar's **Split with…** asks for one of the space's open tabs, as Switch to Space… asks for a space. **Split with New Tab…** (Ctrl/Cmd+Shift+\) opens the bar to choose what goes in the new pane: an open tab, or an address or search, which opens a tab. Dismissing the bar changes nothing.
 - A tab's menu has **Open in Split View**, which shows it beside the current tab.
 - A Today tab dragged from the sidebar onto the left or right 30% of the page lands as the first or last pane. The half it lands on is marked. As a press selects a tab, the page comes back to the tab that was selected before the drag. In the middle of the page, the tab gets a window of its own, as elsewhere outside the sidebar.
+- A Today tab dropped on the middle half of another Today tab's row splits with it, as the pane after it. The row fills with the accent color, with an accent outline, while the tab is over it. Nearer the row's top or bottom, the tab lands between the rows. On a split's row, it becomes the pane after the segment it is dropped on, up to four panes.
 - A new pane goes after the current one, gets the average size, and takes the focus. A tab that is in another split leaves that one.
 - Favorites and pinned tabs can't be panes, as they have a place of their own in every window's sidebar. A pane that is pinned leaves its split.
 
