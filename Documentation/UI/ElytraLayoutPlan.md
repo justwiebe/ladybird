@@ -1,6 +1,6 @@
 # Elytra layout for Ladybird: plan
 
-Status: phases 1 to 4 and 6 are implemented; phase 5 is deferred at the user's request; of phase 7, Peek is implemented and the mini window is open; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
+Status: phases 1 to 4, 6 and 7 are implemented; phase 5 is deferred at the user's request; the rest is a draft. Out of scope by request: Boosts, Easels, Notes. The layout is now called **Elytra** (a ladybird's folding wing covers), as Arc is another company's trademark: code, files and docs use that name, and Arc only names the inspiration. Settings saved before the rename store the layout as `"arc"`, which is still read as Elytra. Read the Upstream compatibility section before starting a phase.
 
 ## 1. What Arc does (the parts we want)
 
@@ -109,10 +109,10 @@ Deferred at the user's request. The design stays here for when it is picked up a
 - The splits are kept by session tab in the sidebar store's schema version 4, not as items of the kind `Split`, as only Today tabs can be panes.
 - **Open**: pinned splits, which would use `SidebarItemKind::Split`; rearranging panes by dragging their segments; and a split coming back when a closed pane is reopened.
 
-### Phase 7: Peek and the mini window
+### Phase 7: Peek and the mini window (done)
 
 - **Peek**: done, see [ElytraLayout.md](ElytraLayout.md#peek). A `Tab` outside the tab strip, in a card that is a native child widget above the page, so that both pages are live in one window. The Command Bar's popup window wasn't needed.
-- **Mini window** (open), like Little Arc: a small `BrowserWindow` mode with no sidebar and a compact header. It is used by `ExternalURLHandler` for links from other apps, with "Move to <Space>".
+- **Mini window**: done, see [ElytraLayout.md](ElytraLayout.md#mini-window). A `BrowserWindow` of its own kind, whose toolbar is its header. Links from other apps reach it from `main.cpp`, as `ExternalURLHandler` is for links that leave the browser.
 
 ### Deferred: profiles per Space
 
@@ -133,7 +133,7 @@ Deferred at the user's request. The design stays here for when it is picked up a
 5. ~~Command Bar (registry, open-tab provider, UI, `Cmd+T`/`Cmd+L` rebinding).~~ Done.
 6. Auto-archive and `about:archive`. Deferred at the user's request.
 7. ~~Split View spike, then implementation.~~ Done.
-8. ~~Peek~~ (done), then the mini window.
+8. ~~Peek, then the mini window.~~ Done.
 
 ## 6. Upstream compatibility
 
