@@ -17,6 +17,8 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeStyle.h>
+// Elytra:
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(LADYBIRD_QT_HAVE_POSITIONING)
@@ -175,6 +177,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         Ladybird::SystemAppearance::the().apply_color_theme(Ladybird::Application::settings().appearance().color_theme);
 
         app->on_open_file = [&](auto const& file_url) {
+            // Elytra: A link from another app opens in a mini window.
+            if (Ladybird::ElytraMiniWindow::open_external_link(file_url))
+                return;
             if (auto* window = app->non_private_window_if_any()) {
                 auto& tab = window->new_tab_from_url(file_url, Web::HTML::ActivateTab::Yes, Ladybird::BrowserWindow::TabLocation::end());
                 tab.set_url_is_hidden(false);
@@ -192,6 +197,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
         // NB: A request for a regular tab can arrive while a private window is active.
         app->on_new_tab = [&](auto const& urls) {
+            // Elytra:
+            if (urls.size() == 1 && Ladybird::ElytraMiniWindow::open_external_link(urls[0]))
+                return;
             auto* non_private_window = app->non_private_window_if_any();
             if (!non_private_window) {
                 if (urls.is_empty())
@@ -226,6 +234,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         if (browser_options.new_window == WebView::NewWindow::Private) {
             app->offer_to_restore_unexpectedly_closed_tabs();
             app->on_new_window(browser_options.urls, WebView::IsPrivate::Yes);
+        } else if (Ladybird::ElytraMiniWindow::open_startup_link(restored_window)) {
+            // Elytra: The link that another app started the browser with is in a mini window.
         } else if (restored_window) {
             // A whole restored session replaces the usual startup tab, so only the URLs the user passed open with it.
             // With only pinned tabs restored, the usual startup tabs open after them. A restart passes on the URLs
