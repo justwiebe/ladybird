@@ -106,8 +106,9 @@ Deferred at the user's request. The design stays here for when it is picked up a
 ### Phase 6: Split View (done)
 
 - See [ElytraLayout.md](ElytraLayout.md#split-view). The spike found that neither a `SplitContainer` nor reparenting is needed: the panes are ordinary tabs next to each other in the strip, which stay in `m_stacked_widget` and are placed there side by side. So the current tab is the focused pane, and find in page, DevTools and the rest needed no changes. Each pane's page has a page host of its own, as Peek proved.
-- The splits are kept by session tab in the sidebar store's schema version 4, not as items of the kind `Split`, as only Today tabs can be panes.
-- **Open**: pinned splits, which would use `SidebarItemKind::Split`; rearranging panes by dragging their segments; and a split coming back when a closed pane is reopened.
+- The splits are kept by session tab in the sidebar store's schema version 4, not as items of the kind `Split`.
+- **Follow-up**: Favorites and pinned tabs can be panes. They keep their places in the strip and the sidebar, and have a segment in the split's row besides, so neither the store's items nor its schema changed. See [Pinned panes](ElytraLayout.md#pinned-panes).
+- **Open**: pinning a whole split, which would use `SidebarItemKind::Split`. It isn't a small step: the item needs children with home URLs of their own (a migration), a tab for each child in every window, a tile and a row that hold several tabs, and rules for unloading, unpinning and opening it in two windows at once. Also open: rearranging panes by dragging their segments; and a split coming back when a closed pane is reopened.
 
 ### Phase 7: Peek and the mini window (done)
 

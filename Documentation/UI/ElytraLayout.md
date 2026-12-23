@@ -14,7 +14,7 @@ Below the address field, the sidebar of Elytra has three sections, as in Arc. **
 
 ### Dragging and closing tabs
 
-A tab dropped above the divider is pinned there, on the Favorites' grid it becomes a Favorite, and below the divider it is unpinned, which forgets its pinned URL. Over a folder's row, the top quarter drops before the folder, the middle at the end of its contents, and the bottom quarter at the start of its contents, or after it while it is closed. A Favorite or pinned tab stays in the sidebar, as every window shows it. A click on a folder's row opens or closes it. The tab's menu also makes it a Favorite (Add to Favorites), moves it to a folder (Move to Folder) and, once it has left its pinned URL, goes back (Back to Pinned URL) or pins it where it is (Make This Page the Pinned URL). A folder's menu renames it, makes a folder in it or deletes it with everything in it; the divider's menu makes a folder and clears Today.
+A tab dropped above the divider is pinned there, on the Favorites' grid it becomes a Favorite, and below the divider it is unpinned, which forgets its pinned URL. Over a folder's row, the top quarter drops before the folder, the middle at the end of its contents, and the bottom quarter at the start of its contents, or after it while it is closed. A Favorite or pinned tab stays in the sidebar, as every window shows it, unless it is dropped on the page to make a [split](#making-one). A click on a folder's row opens or closes it. The tab's menu also makes it a Favorite (Add to Favorites), moves it to a folder (Move to Folder) and, once it has left its pinned URL, goes back (Back to Pinned URL) or pins it where it is (Make This Page the Pinned URL). A folder's menu renames it, makes a folder in it or deletes it with everything in it; the divider's menu makes a folder and clears Today.
 
 A pinned tab that has loaded shows its × too, and closing it, with the × or ⌘W, unloads it and keeps its row; clicking the row again loads the URL it was pinned at.
 
@@ -247,10 +247,10 @@ A split shows two to four tabs of a window together, and is one row of the sideb
 - The Command Bar's **Split with…** asks for one of the space's open tabs, as Switch to Space… asks for a space. **Split with New Tab…** (Ctrl/Cmd+Shift+\) opens the bar to choose what goes in the new pane: an open tab, or an address or search, which opens a tab. Dismissing the bar changes nothing.
 - A tab's menu has **Open in Split View**, which shows it beside the current tab. The current tab's own menu has **Add Split Pane…** instead, which asks as Split with New Tab… does.
 - A link's menu has **Open Link in Split View**. The link opens as one in a new tab does, with the page as its source, and `ElytraSplits` takes its navigation when it arrives from the Hub.
-- A Today tab dragged from the sidebar onto the left or right half of the page lands as the first or last pane. The half it lands on is marked. As a press selects a tab, the page comes back to the tab that was selected before the drag. Dropped outside the window, it gets one of its own. The hidden sidebar stays out until the drop, and takes the drops on itself.
-- A Today tab dropped on the middle half of another Today tab's row splits with it, as the pane after it. The row fills with the accent color, with an accent outline, while the tab is over it. Nearer the row's top or bottom, the tab lands between the rows. On a split's row, it becomes the pane after the segment it is dropped on, up to four panes.
+- A tab dragged from the sidebar onto the left or right half of the page lands as the first or last pane. The half it lands on is marked. As a press selects a tab, the page comes back to the tab that was selected before the drag. Dropped outside the window, it gets one of its own. The hidden sidebar stays out until the drop, and takes the drops on itself.
+- A tab dropped on the middle half of another tab's row splits with it, as the pane after it. The row fills with the accent color, with an accent outline, while the tab is over it. Nearer the row's top or bottom, the tab lands between the rows. A Favorite's tile takes it in the middle half of both its width and its height, and nearer its edges the tab lands beside the tile. On a split's row, it becomes the pane after the segment it is dropped on, up to four panes.
 - A new pane goes after the current one, gets the average size, and takes the focus. A tab that is in another split leaves that one.
-- Favorites and pinned tabs can't be panes, as they have a place of their own in every window's sidebar. A pane that is pinned leaves its split.
+- Favorites and pinned tabs can be panes like any tab, in all of these ways. One that hasn't loaded does so. See [Pinned panes](#pinned-panes).
 
 ### The panes
 
@@ -266,6 +266,16 @@ A split shows two to four tabs of a window together, and is one row of the sideb
 - Selecting another tab hides the split, and selecting any of its panes brings it back whole. Panes that wait to load do so when their split is selected.
 - Dragging a segment along the sidebar moves the whole row. Dragging it out of the sidebar takes that pane to a window of its own. New tabs and dropped tabs never land between panes.
 
+### Pinned panes
+
+- A Favorite or pinned tab that is a pane keeps its tile or row, with its folder and space. Its favicon has a mark there, two panes in outline, on its bottom left corner. The split's row is among Today's tabs as ever, with a segment for the pinned tab too. A click on either focuses the pane.
+- The split's row is where its Today tabs are. A split of only pinned tabs has its row at the top of Today.
+- The split never changes the item. Closing the pane, with the × of its segment or its row or with ⌘W, unloads it, as closing a pinned tab does, and the split goes on without it. Separating the split leaves the tab loaded, in its row.
+- Dragging its segment along Today moves the split's row, and never unpins it. Dragging its tile or row moves the item, as without a split. Pinning or unpinning a pane keeps it in its split.
+- **Clear** closes the split's Today tabs, and separates the splits of only pinned tabs, whose tabs stay loaded.
+- A split belongs to one space. As a pane moves to another space, the split's Today tabs follow it, and its pinned tabs stay in their space and leave the split. A Favorite is in the split only while its space shows. In the other spaces the Favorite shows alone, and making a split with it there takes it out of the first one.
+- A split belongs to one window. The item's tab in another window is a tab of its own, which can be in a split there. Unpinned in one window, the item goes from both, and tabs that have loaded stay in their splits, among Today's tabs.
+
 ### Leaving one
 
 - **Separate Split**, in the Command Bar and the tabs' menus, makes every pane a tab of its own. Closing a pane leaves the others and gives the next one the focus. With one pane left, it is a tab again.
@@ -275,14 +285,18 @@ A split shows two to four tabs of a window together, and is one row of the sideb
 
 The store's `SidebarTabSplits` table (schema version 4) has the split, place and share of the size of each session tab that is a pane, and whether the panes are stacked. A restored window puts its splits back together from it. Private windows have splits too, but store nothing. A closed tab that is reopened doesn't return to its split.
 
+Pinned panes needed nothing more: every tab of a window has a session tab, even one that shows an item that hasn't loaded, and `SidebarTabItems` names its item. If the last session's Today tabs aren't restored, a split that had one pinned pane is gone, and one with more goes on with those.
+
 ### How it works
 
-- Panes are ordinary tabs next to each other in the strip, and stay in the window's stack of pages. While a split shows, `ElytraSplits` turns the stack's layout off and places the panes itself. `Tab::set_stays_shown()` keeps the stack from hiding them, so no page is told that it is hidden as the focus moves.
+- Panes are ordinary tabs, and stay in the window's stack of pages. While a split shows, `ElytraSplits` turns the stack's layout off and places the panes itself. `Tab::set_stays_shown()` keeps the stack from hiding them, so no page is told that it is hidden as the focus moves.
+- The panes that aren't pinned are next to each other in the strip. The pinned ones stay among the pinned tabs, which upstream keeps first in the strip, in the order of the sidebar's items. So the strip and the store know nothing of the split, and no item can be lost to one. Only the sidebar shows the panes in the split's order: `ElytraSidebarSections` paints a pinned tab's segment itself, and finds it for the pointer, as the tab bar has one place for each tab. Moving the item's row into the split's row instead would have left the other windows' sidebars without it, or in disagreement, and has no answer for a Favorite's tile, or for two pinned panes with places of their own.
 - Each pane has a page host of its own, as a Peek does. The window's page host shows nothing meanwhile and hides its layer, as the gaps and the outline are painted by Qt, under it.
 
 ### Known limits
 
-- Pinned splits, which Arc has, don't exist.
+- Whole splits can't be pinned, as they can in Arc.
+- The segment of a pinned tab has no buttons for its sound, microphone and camera. They show in its tile or row, or nowhere while its folder is closed. In a private window the segment has no close button, as its pinned tabs have none.
 - Only macOS rounds the panes' corners.
 - Popup windows have no splits.
 
@@ -315,7 +329,7 @@ The store's `SidebarTabSplits` table (schema version 4) has the split, place and
 - `UI/Qt/TabBar.h`, `TabBar.cpp`:
   - `TabBar` owns `ElytraSidebarSections` (a member, its accessor and a friend declaration) and calls into it where the sections take the place of its own vertical layout: the cache's invalidation (`tabInserted()`, `tabRemoved()`, `tabLayoutChange()`, `refresh_tab_layout()`, `did_replace_tab()`), `pinned_region()`, `vertical_tab_rect()`, `tab_index_at()`, `vertical_size_hint()`, `max_scroll_offset()`, `ensure_tab_visible()`, `update_tab_button_geometry()`, `tooltip_at()`, `paintEvent()`, `contextMenuEvent()`, the mouse events, the drop preview, `update_strip_drag()` and `end_strip_drag()`. `TabBar::dragged_tab()` is the tab being dragged, which a space can take.
   - `TabWidget` owns `ElytraSidebarChrome` (a member, its accessor and a friend declaration) and calls into it from `set_tab_bar_visible()`, `set_vertical_tabs_expanded()`, `rebuild_layout()`, `eventFilter()`, `can_expand_vertical_tabs_on_hover()`, `cursor_is_over_vertical_tabs()`, `vertical_tabs_layout_width()`, `minimum_vertical_tabs_expanded_width()`, `sidebar_toggle_stays_in_corner()`, `place_all_tabs_and_sidebar_toggle()`, `float_sidebar_buttons_while_toggling()`, `rebuild_layout_for_vertical_tabs()`, `paint_vertical_tabs_column()`, `add_page_to_page_column()`, `current_vertical_tabs_width()`, `update_vertical_tabs_resize_handle()`, `update_vertical_tabs_content_separator()`, `vertical_tabs_chrome_rect()`, `update_tab_layout()`, `update_vertical_tabs_overlay_geometry()`, `update_vertical_tabs_content_overlay()` and `update_vertical_tabs_hover_expanded()`.
-  - For Split View: a friend declaration in `TabWidget`, the splits' rows in `paintEvent()`, the segments' close buttons in `update_tab_button_geometry()`, the drag over the page in `update_strip_drag()` and `end_strip_drag()`, and `size_page_like()` leaving panes alone.
+  - For Split View: a friend declaration in `TabWidget`, the splits' rows in `paintEvent()`, the segments' close buttons in `update_tab_button_geometry()`, the drag over the page in `update_strip_drag()` and `end_strip_drag()`, the card of a pinned tab that is dragged by its segment in `tab_drag_card_rect()`, and `size_page_like()` leaving panes alone.
   - For the mini window: `should_show_window_controls_in_tab_toolbar()`, `update_bookmarks_bar_visibility()` and `update_tab_chrome_visibility()`.
   - `elytra_tab_bar_metrics()` at the end of `TabBar.cpp`.
 - `UI/Qt/BrowserWindow.h`, `BrowserWindow.cpp`: the members and accessors of `ElytraSidebar` and `ElytraSpaces`, a friend declaration, their construction, the Tab Layout menu's Elytra choice, `update_tabs_display()` (the layout before whether the sidebar is open, and the sync), `restore_tabs()` and `create_restored_tab()` (the tabs' items), `close_tab()` (unloading a pinned item, and the other spaces' tabs keeping the window open), `move_tab_to_window()`, `pin_tab()`, `unpin_tab()`, `pinned_state_changed()` (the Pin Tab action's text), `sync_session_tab_order()` (the other spaces' tabs), and the close buttons of pinned items in `initialize_tab_buttons()` and `update_tab_close_button()`. For Peek: the member and accessor of `ElytraPeek`, `front_tab()`, Peeks in `for_each_tab()`, Peeks closing with the layout in `update_tabs_display()`, a tab's view coming and going in `initialize_tab_view()` and `uninitialize_tab()`, and pointer lock, `move_focus_between_chrome_and_page()` and `show_find_in_page()` acting on the front tab. For Split View: the member, accessor and friend declaration of `ElytraSplits`, its construction, `update_tabs_display()`, `set_current_tab()` (the pane that loses the focus stays visible, and has a page host of its own), a tab leaving in `close_tab()` and `uninitialize_tab()`, `discard_tab()`, `constrain_insertion_index()` and `pinned_state_changed()`. For the mini window: `IsPopupWindow::Mini`, the member, accessors and friend declaration of `ElytraMiniWindow`, its construction, staying out of the session, `update_tabs_display()` and `toggle_sidebar()` returning early, the three functions that create tabs sending them elsewhere, `move_tab_to_window()` refusing it as a target, the report to the Hub, and its size in `closeEvent()`.
