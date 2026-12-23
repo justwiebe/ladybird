@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/Forward.h>
+#include <AK/Optional.h>
 #include <AK/Types.h>
 #include <LibWebView/Export.h>
 
@@ -20,6 +21,19 @@ struct TabSettings;
 enum class SidebarLayout : u8 {
     Classic,
     Elytra,
+};
+
+struct ElytraMiniWindowSettings {
+    // In the Elytra layout, a link from another app opens in a mini window rather than in a tab.
+    bool opens_external_links { true };
+    // The size that the last mini window had as it closed.
+    struct Size {
+        u16 width { 0 };
+        u16 height { 0 };
+
+        bool operator==(Size const&) const = default;
+    };
+    Optional<Size> size {};
 };
 
 // The Elytra layout's part of the tab settings, which the settings call from their hooks (marked "Elytra:").

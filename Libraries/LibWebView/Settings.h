@@ -128,6 +128,7 @@ struct TabSettings {
     // Elytra: The Elytra layout implies vertical tabs on the left, everything in the sidebar and expanding on hover,
     //         which the settings take on whenever it is set (see apply_elytra_sidebar_layout()).
     SidebarLayout sidebar_layout { SidebarLayout::Classic };
+    ElytraMiniWindowSettings elytra_mini_window;
     Optional<u16> vertical_tabs_expanded_width;
     Optional<u16> extension_side_panel_width;
     // A tab that was hidden for this many minutes is discarded, unless it does something the user would notice. Zero

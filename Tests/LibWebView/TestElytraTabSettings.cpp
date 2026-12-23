@@ -86,3 +86,27 @@ TEST_CASE(everything_in_the_sidebar_becomes_the_elytra_sidebar_layout)
     EXPECT_EQ(tabs.sidebar_layout, WebView::SidebarLayout::Elytra);
     EXPECT(tabs.vertical_tabs_expand_on_hover);
 }
+
+TEST_CASE(external_links_open_in_a_mini_window_unless_turned_off)
+{
+    auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(R"({"tabs":{"sidebarLayout":"elytra"}})"sv)));
+    auto tabs = settings.tab_settings();
+    EXPECT(tabs.elytra_mini_window.opens_external_links);
+    EXPECT(!tabs.elytra_mini_window.size.has_value());
+
+    tabs.elytra_mini_window.opens_external_links = false;
+    tabs.elytra_mini_window.size = WebView::ElytraMiniWindowSettings::Size { 900, 700 };
+    settings.set_tab_settings(tabs);
+
+    auto reloaded = WebView::Settings::create_from_json(settings.serialize_json());
+    EXPECT(!reloaded.tab_settings().elytra_mini_window.opens_external_links);
+    EXPECT(reloaded.tab_settings().elytra_mini_window.size == (WebView::ElytraMiniWindowSettings::Size { 900, 700 }));
+}
+
+TEST_CASE(mini_window_size_without_both_sides_is_ignored)
+{
+    for (auto json : { R"({"tabs":{"miniWindowWidth":900}})"sv, R"({"tabs":{"miniWindowWidth":900,"miniWindowHeight":0}})"sv, R"({"tabs":{"miniWindowWidth":-5,"miniWindowHeight":700}})"sv }) {
+        auto settings = WebView::Settings::create_from_json(MUST(JsonValue::from_string(json)));
+        EXPECT(!settings.tab_settings().elytra_mini_window.size.has_value());
+    }
+}
