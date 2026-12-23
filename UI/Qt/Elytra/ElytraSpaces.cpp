@@ -275,6 +275,12 @@ void ElytraSpaces::assign_space(Tab& tab, WebView::SidebarSpaceId space_id)
     }
 }
 
+void ElytraSpaces::take_into_shown_space(Tab& tab)
+{
+    if (is_active() && m_window.tab_index(&tab) >= 0)
+        assign_space(tab, m_current_space);
+}
+
 void ElytraSpaces::persist_tab_spaces()
 {
     m_tab_space_write_is_pending = false;
@@ -607,14 +613,20 @@ void ElytraSpaces::switch_to_neighboring_space(int direction)
         switch_to_space_at(static_cast<size_t>(index));
 }
 
-// A pinned item moves to the other space, with its tab in every window. A Today tab takes the other panes of
-// its split along.
+// A pinned item moves to the other space, with its tab in every window. A tab takes the Today tabs of its split along.
+// The pinned items of the split stay in their space, and so leave the split.
 void ElytraSpaces::move_tab_to_space(Tab& tab, WebView::SidebarSpaceId space_id)
 {
     if (!is_active() || !store().has_space(space_id))
         return;
     if (!m_initialized)
         initialize();
+    auto take_panes_along = [&] {
+        for (auto* pane : m_window.elytra_splits().panes_of(tab)) {
+            if (!pane->is_pinned())
+                assign_space(*pane, space_id);
+        }
+    };
     if (auto item_id = tab.sidebar_item_id(); item_id.has_value() && store().contains(*item_id)) {
         auto const& item = *store().item(*item_id);
         if (item.is_favorite() || item.space_id == space_id)
@@ -625,14 +637,14 @@ void ElytraSpaces::move_tab_to_space(Tab& tab, WebView::SidebarSpaceId space_id)
             return;
         }
         assign_space(tab, space_id);
+        take_panes_along();
         Application::the().sidebar_items_changed();
         return;
     }
     if (m_tab_spaces.get(&tab) == space_id)
         return;
     assign_space(tab, space_id);
-    for (auto* pane : m_window.elytra_splits().panes_of(tab))
-        assign_space(*pane, space_id);
+    take_panes_along();
     show_current_space(true);
 }
 

@@ -2510,7 +2510,8 @@ QRect TabBar::tab_drag_card_rect(int index) const
     case TabLayout::VerticalCollapsed:
         return collapsed_vertical_tab_shape_rect(tab_rect);
     case TabLayout::VerticalExpanded:
-        return tab_card_shape_rect(tab_rect);
+        // Elytra: A pinned tab can be dragged by its segment of a split's row.
+        return tab_card_shape_rect(m_elytra_sections->dragged_segment_rect(index).value_or(tab_rect));
     }
     VERIFY_NOT_REACHED();
 }
@@ -6502,9 +6503,13 @@ ElytraTabBarMetrics const& elytra_tab_bar_metrics()
         .content_gap = HORIZONTAL_TAB_CONTENT_GAP,
         .content_button_gap = TAB_CONTENT_BUTTON_GAP,
         .button_radius = TAB_BUTTON_RADIUS,
+        .fading_title_end_width = TAB_TITLE_FADE_WIDTH,
+        .loading_favicon_size = LOADING_FAVICON_SIZE,
+        .unloaded_favicon_opacity = UNLOADED_TAB_FAVICON_OPACITY,
         .card_shape_rect = [](QRect const& rect) { return tab_card_shape_rect(rect); },
         .card_shape_rect_f = [](QRectF const& rect) { return tab_card_shape_rect(rect); },
         .hover_surface = [](QPalette const& palette, qreal hover_progress) { return vertical_tab_hover_surface(palette, hover_progress); },
+        .paint_selected_card = [](QPainter& painter, QPalette const& palette, QRectF const& card, qreal radius) { paint_selected_vertical_tab(painter, palette, card, radius); },
         .sidebar_content_inset = SIDEBAR_CONTENT_INSET,
         .expanded_sidebar_side_margin = vertical_tabs_side_margin(true),
         .toggle_button_size = VERTICAL_TABS_TOGGLE_BUTTON_SIZE,

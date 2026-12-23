@@ -43,6 +43,10 @@ Vector<int> elytra_pane_lengths(int length, ReadonlySpan<i64> shares, int gap, i
 // tab is the pane with the focus. So the toolbar, the commands, the session and the extensions, which all know one
 // current tab, act on that pane and need to know nothing of splits. The panes stay in the window's stack of pages too,
 // which this places them in while their split shows. Each pane has a page host of its own, as a Peek does.
+//
+// A Favorite or pinned tab that is a pane keeps its place among the pinned tabs, in the strip as in the sidebar, and
+// its item knows nothing of the split. So only the panes that aren't pinned are next to each other in the strip. A
+// Favorite shows in every space, but its split only does in the space of the other panes, if they have one.
 class ElytraSplits final : public QObject {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -59,10 +63,13 @@ public:
     // Only the Elytra layout has splits, in private windows too.
     bool is_available() const;
     bool has_splits() const { return !m_splits.is_empty(); }
+    // NB: A Favorite is in no split while the window shows another space than that of the split's other panes.
     bool is_in_split(Tab const&) const;
     bool are_in_same_split(Tab const&, Tab const&) const;
     // The panes of the tab's split, in order, or none if it is in no split.
     Vector<Tab*> panes_of(Tab const&) const;
+    // The panes of each split whose panes are all in the tab strip. The sidebar has a row for each.
+    Vector<Vector<Tab*>> splits_in_strip() const;
     bool is_stacked(Tab const&) const;
     // Whether the tab's page shows, as the current tab or as another pane of its split.
     bool shows_page_of(Tab const&) const;
@@ -71,7 +78,6 @@ public:
         Before,
         After,
     };
-    // NB: A Favorite or a pinned item can't be a pane, as it has a place of its own in every window's sidebar.
     bool can_add_pane_to(Tab const&) const;
     bool can_split(Tab const& tab, Tab const& other) const;
     // Shows the other tab beside the tab, and gives it the focus. A tab that is in another split leaves it.
@@ -80,6 +86,9 @@ public:
     bool split_at_edge(Tab& tab, Tab& other, Side);
     // Every pane becomes a tab of its own again.
     void separate(Tab&);
+    // The splits of only pinned tabs have a row among Today's tabs, which Clear takes away.
+    bool has_split_of_only_pinned_tabs() const;
+    void separate_splits_of_only_pinned_tabs();
     void set_stacked(Tab&, bool);
     void focus_neighboring_pane(int direction);
     // Opens the Command Bar to choose what shows in a new pane beside the current tab.
@@ -141,6 +150,9 @@ private:
 
     Split* split_of(Tab const&);
     Split const* split_of(Tab const& tab) const { return const_cast<ElytraSplits*>(this)->split_of(tab); }
+    bool is_in_strip(Split const&) const;
+    // The tab's split, unless the tab is in the strip without all of the other panes.
+    Split const* whole_split_of(Tab const&) const;
     // The tab that the tab strip has selected, which is the window's current tab once the window has heard of it.
     Tab* selected_tab() const;
     Split* split_to_show();
@@ -149,6 +161,7 @@ private:
     void release_pane(Tab&);
     void dissolve(size_t index);
     void settle();
+    void remove_panes_of_other_spaces(Split const&, Vector<Tab*>& leaving) const;
     void gather(Split&);
     void place_shown_panes();
     void give_page_host_of_its_own(Tab&);

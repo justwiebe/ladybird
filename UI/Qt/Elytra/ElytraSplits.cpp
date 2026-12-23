@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AllOf.h>
+#include <AK/AnyOf.h>
 #include <AK/HashMap.h>
 #include <AK/QuickSort.h>
 #include <AK/ScopeGuard.h>
@@ -184,7 +186,7 @@ ElytraSplits::ElytraSplits(BrowserWindow& window)
     });
     tab_widget.m_stacked_widget->installEventFilter(this);
     auto& sections = tab_widget.tab_bar()->elytra_sections();
-    sections.tabs_share_split = [this](Tab const& tab, Tab const& other) { return are_in_same_split(tab, other); };
+    sections.splits_in_strip = [this] { return splits_in_strip(); };
     sections.window_has_splits = [this] { return is_available() && has_splits(); };
     connect(&window.fullscreen_mode(), &FullscreenMode::on_exit_fullscreen, this, [this] { update_shown(); });
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget*, QWidget* now) { focus_did_change(now); });
@@ -240,6 +242,19 @@ ElytraSplits::Split* ElytraSplits::split_of(Tab const& tab)
     return nullptr;
 }
 
+bool ElytraSplits::is_in_strip(Split const& split) const
+{
+    return split.panes.size() >= 2 && all_of(split.panes, [&](auto const& pane) { return pane.tab && m_window.tab_index(pane.tab) >= 0; });
+}
+
+ElytraSplits::Split const* ElytraSplits::whole_split_of(Tab const& tab) const
+{
+    auto const* split = split_of(tab);
+    if (split && m_window.tab_index(const_cast<Tab*>(&tab)) >= 0 && !is_in_strip(*split))
+        return nullptr;
+    return split;
+}
+
 Tab* ElytraSplits::selected_tab() const
 {
     auto& tab_widget = m_window.tab_widget();
@@ -255,26 +270,34 @@ ElytraSplits::Split* ElytraSplits::split_to_show()
         return nullptr;
     auto* split = split_of(*tab);
     // NB: The panes of a split are out of the strip for a moment as the window goes to another space.
-    if (!split || split->panes.size() < 2 || any_of(split->panes, [&](auto const& pane) { return m_window.tab_index(pane.tab) < 0; }))
-        return nullptr;
-    return split;
+    return split && is_in_strip(*split) ? split : nullptr;
 }
 
 bool ElytraSplits::is_in_split(Tab const& tab) const
 {
-    return split_of(tab);
+    return whole_split_of(tab);
 }
 
 bool ElytraSplits::are_in_same_split(Tab const& tab, Tab const& other) const
 {
-    auto const* split = split_of(tab);
+    auto const* split = whole_split_of(tab);
     return split && split->contains(other);
+}
+
+Vector<Vector<Tab*>> ElytraSplits::splits_in_strip() const
+{
+    Vector<Vector<Tab*>> splits;
+    for (auto const& split : m_splits) {
+        if (is_in_strip(split))
+            splits.append(panes_of(*split.panes.first().tab));
+    }
+    return splits;
 }
 
 Vector<Tab*> ElytraSplits::panes_of(Tab const& tab) const
 {
     Vector<Tab*> tabs;
-    if (auto const* split = split_of(tab)) {
+    if (auto const* split = whole_split_of(tab)) {
         for (auto const& pane : split->panes) {
             if (pane.tab)
                 tabs.append(pane.tab);
@@ -285,7 +308,7 @@ Vector<Tab*> ElytraSplits::panes_of(Tab const& tab) const
 
 bool ElytraSplits::is_stacked(Tab const& tab) const
 {
-    auto const* split = split_of(tab);
+    auto const* split = whole_split_of(tab);
     return split && split->is_stacked;
 }
 
@@ -297,15 +320,15 @@ bool ElytraSplits::shows_page_of(Tab const& tab) const
 
 bool ElytraSplits::can_add_pane_to(Tab const& tab) const
 {
-    if (!is_available() || tab.is_pinned() || m_window.tab_index(const_cast<Tab*>(&tab)) < 0)
+    if (!is_available() || m_window.tab_index(const_cast<Tab*>(&tab)) < 0)
         return false;
-    auto const* split = split_of(tab);
+    auto const* split = whole_split_of(tab);
     return !split || split->panes.size() < MAXIMUM_PANE_COUNT;
 }
 
 bool ElytraSplits::can_split(Tab const& tab, Tab const& other) const
 {
-    return &tab != &other && can_add_pane_to(tab) && !other.is_pinned() && m_window.tab_index(const_cast<Tab*>(&other)) >= 0 && !are_in_same_split(tab, other);
+    return &tab != &other && can_add_pane_to(tab) && m_window.tab_index(const_cast<Tab*>(&other)) >= 0 && !are_in_same_split(tab, other);
 }
 
 bool ElytraSplits::split(Tab& tab, Tab& other, Side side)
@@ -326,6 +349,9 @@ bool ElytraSplits::insert_pane(Tab& tab, Tab& other, Optional<size_t> index)
     if (!can_split(tab, other))
         return false;
     remove_pane(other);
+    // NB: A Favorite leaves the split it has in another space.
+    if (!whole_split_of(tab))
+        remove_pane(tab);
 
     auto* split = split_of(tab);
     if (!split) {
@@ -394,6 +420,24 @@ void ElytraSplits::separate(Tab& tab)
         return;
     dissolve(*index);
     settle();
+}
+
+static bool has_only_pinned_tabs(Vector<Tab*> const& panes)
+{
+    return all_of(panes, [](auto const* tab) { return tab->is_pinned(); });
+}
+
+bool ElytraSplits::has_split_of_only_pinned_tabs() const
+{
+    return any_of(splits_in_strip(), has_only_pinned_tabs);
+}
+
+void ElytraSplits::separate_splits_of_only_pinned_tabs()
+{
+    for (auto const& panes : splits_in_strip()) {
+        if (has_only_pinned_tabs(panes))
+            separate(*panes.first());
+    }
 }
 
 void ElytraSplits::set_stacked(Tab& tab, bool is_stacked)
@@ -530,7 +574,7 @@ void ElytraSplits::restore_from_sidebar_store()
     };
     Vector<StoredPane> stored_panes;
     auto add_tab = [&](Tab* tab) {
-        if (!tab || tab->is_pinned() || is_in_split(*tab) || !tab->session_tab_id().has_value())
+        if (!tab || split_of(*tab) || !tab->session_tab_id().has_value())
             return;
         if (auto split = Application::sidebar_store().tab_split(*tab->session_tab_id()); split.has_value())
             stored_panes.append({ tab, *split });
@@ -560,11 +604,10 @@ bool ElytraSplits::window_shows_page_of(Tab* tab) const
 
 void ElytraSplits::will_let_go_of(Tab& tab)
 {
-    auto panes = panes_of(tab);
-    if (panes.is_empty())
+    if (!split_of(tab))
         return;
     // NB: The tab strip would select whichever tab follows.
-    if (&tab == selected_tab()) {
+    if (auto panes = panes_of(tab); !panes.is_empty() && &tab == selected_tab()) {
         auto index = *panes.find_first_index(&tab);
         focus_pane(*panes[index + 1 < panes.size() ? index + 1 : index - 1]);
     }
@@ -588,7 +631,8 @@ void ElytraSplits::did_replace_tab(Tab& old_tab, Tab& new_tab)
 
 int ElytraSplits::insertion_index_outside_splits(int index) const
 {
-    while (index > 0 && index < m_window.tab_count() && are_in_same_split(*m_window.tab_at(index - 1), *m_window.tab_at(index)))
+    // NB: The pinned panes aren't next to the others.
+    while (index > m_window.pinned_tab_count() && index < m_window.tab_count() && are_in_same_split(*m_window.tab_at(index - 1), *m_window.tab_at(index)))
         ++index;
     return index;
 }
@@ -602,6 +646,28 @@ void ElytraSplits::settle_soon()
     QTimer::singleShot(0, this, [this] { settle(); });
 }
 
+// A pinned tab stays in its space as the other panes move to another one, and so do they as it moves. So it leaves the
+// split then. A Favorite belongs to every space.
+void ElytraSplits::remove_panes_of_other_spaces(Split const& split, Vector<Tab*>& leaving) const
+{
+    if (!is_persistent())
+        return;
+    auto& spaces = m_window.elytra_spaces();
+    Optional<WebView::SidebarSpaceId> space_of_split;
+    for (auto takes_pinned_panes : { false, true }) {
+        for (auto const& pane : split.panes) {
+            if (pane.tab && pane.tab->is_pinned() == takes_pinned_panes && !space_of_split.has_value())
+                space_of_split = spaces.space_of(*pane.tab);
+        }
+    }
+    for (auto const& pane : split.panes) {
+        if (!pane.tab || !pane.tab->is_pinned())
+            continue;
+        if (auto space_id = spaces.space_of(*pane.tab); space_id.has_value() && space_id != space_of_split)
+            leaving.append(pane.tab);
+    }
+}
+
 void ElytraSplits::settle()
 {
     m_settle_is_pending = false;
@@ -609,9 +675,10 @@ void ElytraSplits::settle()
     for (auto& split : m_splits) {
         Vector<Tab*> leaving;
         for (auto const& pane : split.panes) {
-            if (pane.tab && (pane.tab->is_pinned() || (m_window.tab_index(pane.tab) < 0 && !spaces.tab_is_hidden(*pane.tab))))
+            if (pane.tab && m_window.tab_index(pane.tab) < 0 && !spaces.tab_is_hidden(*pane.tab))
                 leaving.append(pane.tab);
         }
+        remove_panes_of_other_spaces(split, leaving);
         split.panes.remove_all_matching([&](auto const& pane) { return !pane.tab || leaving.contains_slow(pane.tab.data()); });
         for (auto* tab : leaving)
             release_pane(*tab);
@@ -629,23 +696,27 @@ void ElytraSplits::settle()
     update_shown();
 }
 
-// The panes line up around the one that was moved, or else around the current tab, which stays where it is.
+// The panes that aren't pinned line up around the one that was moved, or else around the current tab, which stays where
+// it is. The pinned ones stay in their places, before every other tab.
 void ElytraSplits::gather(Split& split)
 {
     // NB: The panes of a split in another space are out of the strip.
-    if (any_of(split.panes, [&](auto const& pane) { return m_window.tab_index(pane.tab) < 0; }))
+    if (!is_in_strip(split))
         return;
-    auto index_of_pane = [&](QPointer<Tab> const& tab) {
-        return split.panes.find_first_index_if([&](auto const& pane) { return tab && pane.tab == tab; });
-    };
+    Vector<Tab*> panes;
+    for (auto const& pane : split.panes) {
+        if (!pane.tab->is_pinned())
+            panes.append(pane.tab);
+    }
+    auto index_of_pane = [&](Tab* tab) { return panes.find_first_index(tab); };
     auto anchor = index_of_pane(m_last_moved_tab);
     if (!anchor.has_value())
         anchor = index_of_pane(m_window.current_tab());
 
     TemporaryChange gathering { m_is_gathering, true };
     auto place_beside = [&](size_t pane, size_t neighbor, bool after) {
-        auto from = m_window.tab_index(split.panes[pane].tab);
-        auto beside = m_window.tab_index(split.panes[neighbor].tab);
+        auto from = m_window.tab_index(panes[pane]);
+        auto beside = m_window.tab_index(panes[neighbor]);
         auto to = beside + (after ? 1 : -1);
         if (from < beside && after)
             --to;
@@ -656,7 +727,7 @@ void ElytraSplits::gather(Split& split)
     };
     for (auto pane = anchor.value_or(0); pane > 0; --pane)
         place_beside(pane - 1, pane, false);
-    for (auto pane = anchor.value_or(0) + 1; pane < split.panes.size(); ++pane)
+    for (auto pane = anchor.value_or(0) + 1; pane < panes.size(); ++pane)
         place_beside(pane, pane - 1, true);
 }
 
@@ -726,6 +797,8 @@ void ElytraSplits::update_shown()
             if (!tab->is_loaded()) {
                 tab->ensure_loaded();
                 Application::background_tab_loader().did_select_tab(*tab);
+                // NB: A pinned tab has a close button once it has loaded.
+                m_window.update_tab_close_button(*tab);
             }
             tab->clear_attention();
             give_page_host_of_its_own(*tab);
@@ -741,7 +814,7 @@ void ElytraSplits::update_shown()
         stack.layout()->setGeometry(stack.rect());
         if (selected && selected->is_loaded()) {
 #ifdef LADYBIRD_QT_USE_IOSURFACE_LAYER
-            if (is_in_split(*selected) && selected->view().page_host())
+            if (split_of(*selected) && selected->view().page_host())
                 selected->view().page_host()->set_corner_radius(tab_widget.elytra_chrome().page_corner_radius());
 #endif
             tab_widget.show_page_of(window_shows_page_of(selected) ? selected : nullptr);

@@ -60,6 +60,10 @@ ElytraSidebar::ElytraSidebar(BrowserWindow& window)
     sections.tab_is_away_from_pinned_site = [this](Tab const& tab) {
         return tab_is_away_from_pinned_site(tab);
     };
+    sections.on_close_tab = [this](Tab& tab) {
+        if (auto index = m_window.tab_index(&tab); index >= 0)
+            m_window.request_to_close_tab(index);
+    };
     // NB: The window gets its tabs after it's made, and then shows the sidebar's items among them.
     QTimer::singleShot(0, this, [this] {
         update_elytra_new_tab_button(m_window);
@@ -204,6 +208,8 @@ ElytraSidebar::ItemRemoval ElytraSidebar::will_unpin_tab(Tab& tab)
 {
     if (m_is_syncing_with_sidebar_store || !sidebar_item_of(tab).has_value())
         return ItemRemoval { false };
+    // NB: A Favorite belongs to no space, so it may have been opened in another one than the window shows.
+    m_window.elytra_spaces().take_into_shown_space(tab);
     auto removed_item = *tab.sidebar_item_id();
     bind_tab_to_sidebar_item(tab, {});
     Application::sidebar_store().remove_item(removed_item);
@@ -254,10 +260,12 @@ Tab& ElytraSidebar::create_tab_for_sidebar_item(WebView::SidebarItem const& item
 void ElytraSidebar::unload_pinned_tab(Tab& tab)
 {
     auto item = sidebar_item_of(tab);
-    auto index = m_window.tab_index(&tab);
-    if (!item.has_value() || index < 0)
+    if (!item.has_value() || m_window.tab_index(&tab) < 0)
         return;
 
+    // The split it is a pane of goes on without it, and gives another pane the focus.
+    m_window.elytra_splits().will_let_go_of(tab);
+    auto index = m_window.tab_index(&tab);
     if (&tab == m_window.m_current_tab) {
         // The nearest loaded tab takes over, or else the nearest tab, or else a new one.
         Optional<int> nearest_loaded;
@@ -523,6 +531,8 @@ void ElytraSidebar::drop_tab_in_sidebar(Tab& tab, SidebarDropTarget target)
 
 void ElytraSidebar::clear_today_tabs()
 {
+    // NB: Separating a split leaves its focused pane as the current tab.
+    m_window.elytra_splits().separate_splits_of_only_pinned_tabs();
     auto pinned_count = m_window.pinned_tab_count();
     if (pinned_count == m_window.m_tabs_container->count())
         return;
@@ -531,8 +541,14 @@ void ElytraSidebar::clear_today_tabs()
     QPointer<Tab> kept_tab;
     auto* current_tab = m_window.m_current_tab;
     if (current_tab && !current_tab->is_pinned()) {
+        // NB: The pane beside it, if it is pinned, shows already.
         Optional<int> pinned_tab;
-        for (int i = 0; i < pinned_count; ++i) {
+        for (auto* pane : m_window.elytra_splits().panes_of(*current_tab)) {
+            if (pane->is_pinned() && !pinned_tab.has_value())
+                pinned_tab = m_window.tab_index(pane);
+        }
+        auto is_beside_pinned_pane = pinned_tab.has_value();
+        for (int i = 0; i < pinned_count && !is_beside_pinned_pane; ++i) {
             if (!pinned_tab.has_value() || m_window.tab_at(i)->is_loaded())
                 pinned_tab = i;
             if (m_window.tab_at(i)->is_loaded())
@@ -641,7 +657,7 @@ void ElytraSidebar::show_sidebar_divider_context_menu(QPoint global_position)
         create_sidebar_folder({}, nullptr);
     });
     auto* clear_action = menu->addAction("&Clear Today’s Tabs");
-    clear_action->setEnabled(m_window.pinned_tab_count() < m_window.m_tabs_container->count());
+    clear_action->setEnabled(m_window.pinned_tab_count() < m_window.m_tabs_container->count() || m_window.elytra_splits().has_split_of_only_pinned_tabs());
     QObject::connect(clear_action, &QAction::triggered, this, [this] {
         clear_today_tabs();
     });

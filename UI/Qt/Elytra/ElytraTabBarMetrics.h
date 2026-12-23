@@ -10,6 +10,8 @@
 #include <QPalette>
 #include <QRect>
 
+class QPainter;
+
 namespace Ladybird {
 
 // The tab bar's and the tab widget's metrics that the Elytra layout's parts of them share, so that they keep to the
@@ -28,9 +30,13 @@ struct ElytraTabBarMetrics {
     int content_gap { 0 };
     int content_button_gap { 0 };
     qreal button_radius { 0 };
+    int fading_title_end_width { 0 };
+    int loading_favicon_size { 0 };
+    qreal unloaded_favicon_opacity { 0 };
     QRect (*card_shape_rect)(QRect const&) { nullptr };
     QRectF (*card_shape_rect_f)(QRectF const&) { nullptr };
     QColor (*hover_surface)(QPalette const&, qreal hover_progress) { nullptr };
+    void (*paint_selected_card)(QPainter&, QPalette const&, QRectF const& card, qreal radius) { nullptr };
 
     // The sidebar's top row and footer.
     int sidebar_content_inset { 0 };

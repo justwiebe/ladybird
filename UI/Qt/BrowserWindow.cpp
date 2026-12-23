@@ -1805,7 +1805,7 @@ void BrowserWindow::pinned_state_changed(Tab& tab)
     }
     update_tab_close_button(tab);
     m_tabs_container->update_tab_layout();
-    // Elytra: A pinned tab leaves its split. The Pin Tab action names what it does.
+    // Elytra: The other panes of the tab's split line up without it, or with it. The Pin Tab action names what it does.
     m_elytra_splits->settle_soon();
     Application::the().update_vertical_tabs_action();
 }

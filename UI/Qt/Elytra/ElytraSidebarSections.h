@@ -64,6 +64,10 @@ public:
     bool is_shown() const;
     // Where the tab's tile, row, or segment of a split's row is in the tab bar.
     QRect rect_of_tab(int index) const { return m_tab_bar.visual_tab_rect(index); }
+    // Where the segment that a pinned tab has in its split's row is.
+    Optional<QRect> segment_rect_of_pinned_tab(int index) const;
+    // The segment's close button, which shows while the segment is hovered.
+    QRect close_button_rect_of_pinned_segment(int index) const;
 
     Function<void(Tab&, SidebarDropTarget)> on_tab_dropped;
     Function<void(WebView::SidebarItemId)> on_folder_toggled;
@@ -71,10 +75,12 @@ public:
     Function<void(QPoint global_position)> on_divider_context_menu;
     Function<void()> on_clear_today_tabs;
     Function<void(Tab&)> on_back_to_pinned_url;
+    Function<void(Tab&)> on_close_tab;
     // Whether a pinned tab has left the site it was pinned at, so that its row offers to go back.
     Function<bool(Tab const&)> tab_is_away_from_pinned_site;
-    // The panes of a split are next to each other in the strip, and share a row.
-    Function<bool(Tab const&, Tab const&)> tabs_share_split;
+    // The panes of each split of the window, in order, which share a row among Today's tabs. A pinned tab that is a pane
+    // has a segment there besides its own tile or row.
+    Function<Vector<Vector<Tab*>>()> splits_in_strip;
     // NB: A private window has no store, and shows its sections only while it has a split to show a row for.
     Function<bool()> window_has_splits;
 
@@ -105,10 +111,12 @@ public:
     void forget_drop_target()
     {
         m_drop_target = {};
-        m_split_target = nullptr;
+        m_split_target = {};
     }
     // A Favorite or pinned item lives in every window's sidebar, so a drag keeps it in this one.
     bool keeps_dragged_tab(Tab const&) const;
+    // The segment that a pinned tab is dragged by, if it isn't dragged by its tile or row.
+    Optional<QRect> dragged_segment_rect(int index) const;
     // A tab in a collapsed folder has no place, so neither do its buttons.
     void hide_buttons_of_tab_without_place(int index);
 
@@ -129,8 +137,10 @@ private:
     // The Favorites' tiles, which the pinned region holds, then one row for each pinned tab and folder that shows, the
     // divider, and the Today tabs. The tops are where they are before scrolling.
     struct TodayRow {
+        // The first of the row's Today tabs. A split of only pinned tabs has none, and comes before every Today tab.
         int first_tab { 0 };
-        int tab_count { 1 };
+        // The row's tab, or the panes of its split, in order.
+        Vector<int> tabs;
     };
     struct Sections {
         int favorites_count { 0 };
@@ -145,7 +155,12 @@ private:
     Sections const& sections() const;
     Optional<Row const&> row_of_tab(int index) const;
     Optional<size_t> today_row_of_tab(int index) const;
+    Optional<size_t> today_row_at(QPoint) const;
+    // The tab whose row or segment below the divider is at the position.
+    Optional<int> today_tab_at(QPoint) const;
     QRect today_row_rect(size_t row) const;
+    QRect segment_rect(size_t row, size_t place) const;
+    void move_in_strip(Tab const&, SidebarDropTarget const&);
     bool reorders_tabs_itself(Tab const&, SidebarDropTarget const&);
     QRect row_rect(Row const&) const;
     QRect divider_rect() const;
@@ -154,8 +169,18 @@ private:
     Optional<Row const&> folder_at(QPoint) const;
     Optional<SidebarDropTarget> drop_target_at(QPoint, bool incoming) const;
     // The tab that the dragged tab would share a split with, dropped on the middle of its row.
-    Tab* split_target_at(QPoint) const;
+    struct SplitTarget {
+        bool operator==(SplitTarget const&) const = default;
+
+        QPointer<Tab> tab;
+        // The tile or row that takes the dragged tab.
+        QRect rect;
+        bool is_tile { false };
+    };
+    Optional<SplitTarget> split_target_at(QPoint) const;
     void paint_split_target(QPainter&) const;
+    void paint_pinned_segments(QPainter&) const;
+    void paint_split_marks(QPainter&) const;
     void paint_drop_marker(QPainter&);
     Tab* tab(int index) const;
     ElytraSplits* splits() const;
@@ -165,7 +190,11 @@ private:
     WebView::SidebarSpaceId m_space_id { WebView::DEFAULT_SIDEBAR_SPACE_ID };
     mutable Optional<Sections> m_sections;
     Optional<SidebarDropTarget> m_drop_target;
-    QPointer<Tab> m_split_target;
+    Optional<SplitTarget> m_split_target;
+    // The pinned tabs whose segments the pointer is over, and was pressed on, and whose segment's close button it was.
+    QPointer<Tab> m_hovered_segment;
+    QPointer<Tab> m_pressed_segment;
+    QPointer<Tab> m_pressed_close_button;
     Optional<WebView::SidebarItemId> m_hovered_folder;
     bool m_clear_button_hovered { false };
 };
