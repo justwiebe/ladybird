@@ -1765,17 +1765,6 @@ TEST_CASE(elytra_split_is_one_row_of_the_sidebar)
     EXPECT_EQ(window.tab_index(&c), window.tab_index(&b) + 1);
     EXPECT_EQ(window.tab_index(&new_tab), window.tab_index(&c) + 1);
 
-    // A pinned tab can't be a pane, and a pane that is pinned leaves the split.
-    window.pin_tab(d);
-    EXPECT(!splits.can_split(b, d));
-    EXPECT(!splits.can_split(d, a));
-    window.pin_tab(c);
-    EXPECT(QTest::qWaitFor([&] { return !splits.has_splits(); }));
-    EXPECT_EQ(window.current_tab(), &c);
-    EXPECT(!b.isVisible());
-    window.unpin_tab(c);
-    window.unpin_tab(d);
-
     close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
@@ -2006,14 +1995,16 @@ TEST_CASE(elytra_tab_dragged_from_the_sidebar_splits_at_the_edges_of_the_page)
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
-TEST_CASE(elytra_link_opens_in_a_split)
+static void open_link_in_split(bool from_pinned_tab)
 {
     set_sidebar_layout(WebView::SidebarLayout::Elytra);
     auto server = page_of_panes_server();
     auto& window = new_window_with_panes(server, { "/a"sv, "/links"sv });
     auto& splits = window.elytra_splits();
     auto& links = *window.tab_at(1);
-    window.activate_tab(1);
+    if (from_pinned_tab)
+        window.pin_tab(links);
+    window.activate_tab(window.tab_index(&links));
 
     auto position = links.view().rect().center();
     // NB: The menu runs an event loop of its own until it closes.
@@ -2044,9 +2035,19 @@ TEST_CASE(elytra_link_opens_in_a_split)
     auto& opened = *splits.panes_of(links)[1];
     EXPECT_EQ(window.current_tab(), &opened);
     EXPECT(QTest::qWaitFor([&] { return opened.url().serialize_path() == "/plain"sv; }));
+    EXPECT_EQ(links.is_pinned(), from_pinned_tab);
+    EXPECT(!opened.is_pinned());
+    if (from_pinned_tab)
+        window.unpin_tab(links);
 
     close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_link_opens_in_a_split)
+{
+    open_link_in_split(false);
+    open_link_in_split(true);
 }
 
 TEST_CASE(elytra_hidden_sidebar_stays_out_and_takes_drops_during_a_drag)
@@ -2219,6 +2220,433 @@ TEST_CASE(elytra_splits_come_back_with_their_window)
     EXPECT(abs((static_cast<double>(b.width()) / b.parentWidget()->width()) - portion) < 0.01);
 
     close_window_and_wait(*window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+static void send_mouse_to_tab_bar(BrowserWindow& window, QEvent::Type type, QPoint position, Qt::MouseButton button, Qt::MouseButtons buttons)
+{
+    auto& tab_bar = *window.tab_widget().tab_bar();
+    auto global_position = tab_bar.mapToGlobal(position);
+    QCursor::setPos(global_position);
+    QMouseEvent event(type, QPointF(position), QPointF(global_position), button, buttons, Qt::NoModifier);
+    QApplication::sendEvent(&tab_bar, &event);
+}
+
+static void drag_in_sidebar(BrowserWindow& window, QPoint start, QPoint destination)
+{
+    send_mouse_to_tab_bar(window, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    send_mouse_to_tab_bar(window, QEvent::MouseMove, start + QPoint(0, QApplication::startDragDistance() + 4), Qt::NoButton, Qt::LeftButton);
+    EXPECT(TabBar::dragged_tab());
+    send_mouse_to_tab_bar(window, QEvent::MouseMove, destination, Qt::NoButton, Qt::LeftButton);
+    send_mouse_to_tab_bar(window, QEvent::MouseButtonRelease, destination, Qt::LeftButton, Qt::NoButton);
+    EXPECT(!TabBar::dragged_tab());
+}
+
+static void remove_all_sidebar_items()
+{
+    auto& store = Application::sidebar_store();
+    for (auto item_id : store.tabs_in_sidebar_order())
+        store.remove_item(item_id);
+    Application::the().sidebar_items_changed();
+}
+
+TEST_CASE(elytra_pinned_tab_keeps_its_place_in_a_split)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& store = Application::sidebar_store();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv, "/d"sv });
+    auto& splits = window.elytra_splits();
+    auto& sidebar = window.elytra_sidebar();
+    auto& sections = window.tab_widget().tab_bar()->elytra_sections();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    auto& d = *window.tab_at(3);
+    auto rect_of = [&](Tab& tab) { return sections.rect_of_tab(window.tab_index(&tab)); };
+    auto segment_of = [&](Tab& tab) { return sections.segment_rect_of_pinned_tab(window.tab_index(&tab)); };
+
+    auto folder_id = MUST(store.add_folder(window.elytra_spaces().pinned_location(), {}, "Folder"_string));
+    Application::the().sidebar_items_changed();
+    window.pin_tab(a);
+    sidebar.drop_tab_in_sidebar(b, { .section = SidebarDropTarget::Section::Pinned, .parent_folder_id = folder_id, .index = 0 });
+    auto item_id = *b.sidebar_item_id();
+    auto home_url = *store.item(item_id)->home_url;
+    auto expect_item_is_intact = [&](Tab& tab) {
+        EXPECT(tab.is_pinned());
+        EXPECT_EQ(tab.sidebar_item_id(), item_id);
+        VERIFY(store.contains(item_id));
+        EXPECT_EQ(store.item(item_id)->parent_folder_id, folder_id);
+        EXPECT_EQ(*store.item(item_id)->home_url, home_url);
+        EXPECT_EQ(store.tabs_in_sidebar_order().size(), 2u);
+    };
+    auto place_of_row = rect_of(b);
+    auto content_height = *sections.content_height();
+
+    // The pinned tab shows beside the Today tab, in the order the split has them, and keeps its row.
+    window.activate_tab(window.tab_index(&b));
+    EXPECT(splits.can_add_pane_to(b));
+    EXPECT(splits.split(b, d));
+    EXPECT(b.isVisible() && d.isVisible());
+    EXPECT(title_becomes(b, "/b visible"));
+    EXPECT(title_becomes(d, "/d visible"));
+    EXPECT(b.x() < d.x());
+    expect_item_is_intact(b);
+    EXPECT_EQ(rect_of(b), place_of_row);
+    EXPECT_EQ(*sections.content_height(), content_height);
+    VERIFY(segment_of(b).has_value());
+    EXPECT_EQ(segment_of(b)->top(), rect_of(d).top());
+    EXPECT(segment_of(b)->center().x() < rect_of(d).left());
+    EXPECT(rect_of(d).top() > rect_of(c).top());
+    EXPECT(!segment_of(a).has_value());
+
+    // A click on its segment focuses it, as one on its row does.
+    window.activate_tab(window.tab_index(&d));
+    send_mouse_to_tab_bar(window, QEvent::MouseButtonPress, segment_of(b)->center(), Qt::LeftButton, Qt::LeftButton);
+    send_mouse_to_tab_bar(window, QEvent::MouseButtonRelease, segment_of(b)->center(), Qt::LeftButton, Qt::NoButton);
+    EXPECT_EQ(window.current_tab(), &b);
+    window.activate_tab(window.tab_index(&c));
+    EXPECT(!b.isVisible() && !d.isVisible());
+    click_tab_in_sidebar(window, window.tab_index(&b));
+    EXPECT(b.isVisible() && d.isVisible());
+
+    // It is a pane in a closed folder, too.
+    store.set_collapsed(folder_id, true);
+    Application::the().sidebar_items_changed();
+    EXPECT(rect_of(b).isEmpty());
+    EXPECT(segment_of(b).has_value());
+    window.tab_widget().tab_bar()->grab();
+    drag_in_sidebar(window, segment_of(b)->center(), { rect_of(c).center().x(), rect_of(c).top() + 2 });
+    EXPECT(QTest::qWaitFor([&] { return rect_of(d).top() < rect_of(c).top(); }));
+    expect_item_is_intact(b);
+    EXPECT_EQ(splits.panes_of(d), (Vector<Tab*> { &b, &d }));
+    store.set_collapsed(folder_id, false);
+    Application::the().sidebar_items_changed();
+
+    // No tab lands between the panes, and new tabs still go below the pinned ones.
+    auto& new_tab = window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::at_index(window.pinned_tab_count()));
+    EXPECT(!new_tab.is_pinned());
+    EXPECT_EQ(window.tab_index(&new_tab), window.pinned_tab_count());
+    EXPECT(QTest::qWaitFor([&] { return new_tab.is_loaded() && !new_tab.view().is_loading(); }));
+    window.close_tab_without_keeping_it(window.tab_index(&new_tab));
+
+    // Separating the split leaves both tabs as they were.
+    splits.separate(b);
+    EXPECT(!segment_of(b).has_value());
+    EXPECT_EQ(rect_of(b), place_of_row);
+    EXPECT(b.is_loaded());
+    expect_item_is_intact(b);
+
+    // Closing the pane unloads the item, and leaves its row.
+    splits.split(b, d);
+    window.activate_tab(window.tab_index(&b));
+    send_mouse_to_tab_bar(window, QEvent::MouseMove, segment_of(b)->center(), Qt::NoButton, Qt::NoButton);
+    auto close_button = sections.close_button_rect_of_pinned_segment(window.tab_index(&b));
+    VERIFY(!close_button.isEmpty());
+    send_mouse_to_tab_bar(window, QEvent::MouseButtonPress, close_button.center(), Qt::LeftButton, Qt::LeftButton);
+    send_mouse_to_tab_bar(window, QEvent::MouseButtonRelease, close_button.center(), Qt::LeftButton, Qt::NoButton);
+    EXPECT(QTest::qWaitFor([&] { return !splits.has_splits(); }));
+    EXPECT_EQ(window.current_tab(), &d);
+    EXPECT(d.isVisible());
+    EXPECT_EQ(window.tab_count(), 4);
+    auto& unloaded = *window.tab_at(1 - window.tab_index(&a));
+    EXPECT(!unloaded.is_loaded());
+    expect_item_is_intact(unloaded);
+
+    // An unloaded item loads as it becomes a pane, also with another pinned tab, whose split comes first below the divider.
+    EXPECT(splits.split(a, unloaded));
+    EXPECT(unloaded.is_loaded());
+    EXPECT(title_becomes(unloaded, "/b visible"));
+    EXPECT(title_becomes(a, "/a visible"));
+    EXPECT_EQ(segment_of(a)->top(), segment_of(unloaded)->top());
+    EXPECT(segment_of(a)->bottom() < min(rect_of(c).top(), rect_of(d).top()));
+    expect_item_is_intact(unloaded);
+    EXPECT_EQ(window.tab_index(&a), 1 - window.tab_index(&unloaded));
+
+    // Clear takes that row away, and closes neither pane.
+    sidebar.clear_today_tabs();
+    EXPECT(QTest::qWaitFor([&] { return window.tab_count() == 2; }));
+    EXPECT(!splits.has_splits());
+    EXPECT(a.is_loaded() && unloaded.is_loaded());
+
+    // Pinning and unpinning a pane keeps the split.
+    auto& e = window.create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    EXPECT(splits.split(a, e));
+    window.pin_tab(e);
+    QTest::qWait(20);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &e }));
+    window.unpin_tab(e);
+    QTest::qWait(20);
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &e }));
+
+    close_window_and_wait(window);
+    store.remove_item(folder_id);
+    remove_all_sidebar_items();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_pinned_tabs_are_dragged_into_splits)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& store = Application::sidebar_store();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv, "/d"sv });
+    auto& splits = window.elytra_splits();
+    auto& sections = window.tab_widget().tab_bar()->elytra_sections();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    auto& c = *window.tab_at(2);
+    auto& d = *window.tab_at(3);
+    window.elytra_sidebar().set_tab_favorite(a, true);
+    window.pin_tab(b);
+    auto rect_of = [&](Tab& tab) { return sections.rect_of_tab(window.tab_index(&tab)); };
+
+    // A Today tab goes beside a pinned one dropped on the middle of its row, and is pinned near its edge.
+    drag_in_sidebar(window, rect_of(c).center(), rect_of(b).center());
+    EXPECT_EQ(splits.panes_of(b), (Vector<Tab*> { &b, &c }));
+    EXPECT(!c.is_pinned() && b.is_pinned());
+    splits.separate(b);
+
+    // The same goes for the middle of a Favorite's tile, and for its side.
+    drag_in_sidebar(window, rect_of(c).center(), rect_of(a).center());
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &c }));
+    EXPECT(!c.is_pinned() && window.elytra_sidebar().tab_is_favorite(a));
+    splits.separate(a);
+    drag_in_sidebar(window, rect_of(c).center(), { rect_of(a).left() + 3, rect_of(a).center().y() });
+    EXPECT(!splits.has_splits());
+    EXPECT(window.elytra_sidebar().tab_is_favorite(c));
+    window.unpin_tab(c);
+
+    // A pinned tab goes beside a Today tab, and stays pinned.
+    drag_in_sidebar(window, rect_of(b).center(), rect_of(d).center());
+    EXPECT_EQ(splits.panes_of(d), (Vector<Tab*> { &d, &b }));
+    EXPECT(b.is_pinned());
+    splits.separate(b);
+
+    // So does a Favorite dropped on the page.
+    window.activate_tab(window.tab_index(&d));
+    auto& page_area = *d.parentWidget();
+    auto left_half = window.tab_widget().tab_bar()->mapFromGlobal(page_area.mapToGlobal(QPoint(20, 300)));
+    drag_in_sidebar(window, rect_of(a).center(), left_half);
+    EXPECT_EQ(splits.panes_of(d), (Vector<Tab*> { &a, &d }));
+    EXPECT(window.elytra_sidebar().tab_is_favorite(a));
+    EXPECT_EQ(store.tabs_in_sidebar_order().size(), 2u);
+
+    // Its tile still moves among the Favorites, and it stays a pane.
+    // NB: The sidebar's layout gives the tab bar its new height a moment after its rows change.
+    VERIFY(QTest::qWaitFor([&] { return rect_of(b).top() > rect_of(a).bottom() + 1; }));
+    drag_in_sidebar(window, rect_of(a).center(), { rect_of(b).center().x(), rect_of(b).top() + 2 });
+    QTest::qWait(20);
+    EXPECT(!window.elytra_sidebar().tab_is_favorite(a) && a.is_pinned());
+    EXPECT_EQ(splits.panes_of(d), (Vector<Tab*> { &a, &d }));
+
+    close_window_and_wait(window);
+    remove_all_sidebar_items();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_are_made_from_a_pinned_tab_with_the_menus_and_the_command_bar)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    window.pin_tab(a);
+    auto action_of = [](Tab& tab, QString const& text) -> QAction* {
+        emit tab.context_menu()->aboutToShow();
+        for (auto* action : tab.context_menu()->actions()) {
+            if (action->text().remove('&') == text)
+                return action;
+        }
+        return nullptr;
+    };
+    EXPECT(action_of(a, "Add Split Pane…")->isEnabled());
+    window.activate_tab(window.tab_index(&b));
+    EXPECT(action_of(a, "Open in Split View")->isVisible() && action_of(a, "Open in Split View")->isEnabled());
+    action_of(a, "Open in Split View")->trigger();
+    EXPECT_EQ(splits.panes_of(b), (Vector<Tab*> { &b, &a }));
+    action_of(a, "Separate Split")->trigger();
+    EXPECT(!splits.has_splits());
+
+    window.activate_tab(window.tab_index(&a));
+    EXPECT(splits.can_open_link_beside(a.view().view_id()));
+    splits.choose_new_pane();
+    auto& bar = ElytraCommandBar::for_window(window);
+    VERIFY(QTest::qWaitFor([&] { return bar.isVisible(); }));
+    type_text(bar.field(), qstring_from_ak_string(server.url("127.0.0.1"sv, "/c"sv).serialize()));
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return splits.is_in_split(a); }));
+    EXPECT_EQ(window.tab_count(), 3);
+    EXPECT(title_becomes(*splits.panes_of(a)[1], "/c visible"));
+    EXPECT(a.is_pinned());
+
+    close_window_and_wait(window);
+    remove_all_sidebar_items();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_with_pinned_tabs_follow_their_spaces)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& store = Application::sidebar_store();
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv, "/d"sv });
+    auto& splits = window.elytra_splits();
+    auto& spaces = window.elytra_spaces();
+    auto& favorite = *window.tab_at(0);
+    auto& pinned = *window.tab_at(1);
+    auto& today = *window.tab_at(2);
+    auto& other = *window.tab_at(3);
+    auto first_space = spaces.current_space_id();
+    auto space_id = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Neutral));
+    Application::the().sidebar_items_changed();
+    window.elytra_sidebar().set_tab_favorite(favorite, true);
+    window.pin_tab(pinned);
+    auto item_id = *pinned.sidebar_item_id();
+
+    // A Favorite is in its split only in the space of the other panes, and shows alone in another one.
+    splits.split(favorite, pinned);
+    splits.split(pinned, today);
+    window.activate_tab(window.tab_index(&favorite));
+    spaces.switch_to_space(space_id);
+    EXPECT(QTest::qWaitFor([&] { return !splits.shows_split() && favorite.geometry() == favorite.parentWidget()->rect(); }));
+    EXPECT_EQ(window.current_tab(), &favorite);
+    EXPECT(favorite.isVisible() && !pinned.isVisible() && !today.isVisible());
+    EXPECT(!splits.is_in_split(favorite));
+    EXPECT(title_becomes(favorite, "/a visible"));
+    EXPECT(title_becomes(today, "/c hidden"));
+    spaces.switch_to_space(first_space);
+    EXPECT(QTest::qWaitFor([&] { return splits.shows_split() && favorite.isVisible() && pinned.isVisible() && today.isVisible(); }));
+    EXPECT_EQ(splits.panes_of(favorite), (Vector<Tab*> { &favorite, &pinned, &today }));
+    EXPECT(title_becomes(today, "/c visible"));
+
+    // As a Today pane moves to another space, the Favorite stays with it, and the pinned tab stays in its space.
+    spaces.move_tab_to_space(today, space_id);
+    EXPECT(QTest::qWaitFor([&] { return !splits.shows_split() && window.tab_index(&today) < 0; }));
+    EXPECT_EQ(store.item(item_id)->space_id, first_space);
+    EXPECT(window.tab_index(&pinned) >= 0 && !splits.is_in_split(pinned));
+    spaces.switch_to_space(space_id);
+    EXPECT(QTest::qWaitFor([&] { return splits.is_in_split(favorite); }));
+    EXPECT_EQ(splits.panes_of(favorite), (Vector<Tab*> { &favorite, &today }));
+    spaces.switch_to_space(first_space);
+
+    // A split made with the Favorite in this space takes it out of the one it has in the other.
+    EXPECT(QTest::qWaitFor([&] { return !splits.is_in_split(favorite); }));
+    EXPECT(splits.split(favorite, other));
+    EXPECT_EQ(splits.panes_of(favorite), (Vector<Tab*> { &favorite, &other }));
+    EXPECT(!splits.is_in_split(today));
+
+    // A pinned pane takes the Today panes along to another space.
+    splits.split(pinned, other);
+    spaces.move_tab_to_space(pinned, space_id);
+    EXPECT_EQ(store.item(item_id)->space_id, space_id);
+    EXPECT_EQ(spaces.space_of(other), space_id);
+    spaces.switch_to_space(space_id);
+    EXPECT(QTest::qWaitFor([&] { return splits.is_in_split(pinned); }));
+    EXPECT_EQ(splits.panes_of(pinned), (Vector<Tab*> { &pinned, &other }));
+
+    // A Favorite that is unpinned stays in the space the window shows, and in its split.
+    splits.split(favorite, today);
+    window.unpin_tab(favorite);
+    QTest::qWait(20);
+    EXPECT(window.tab_index(&favorite) >= 0);
+    EXPECT_EQ(splits.panes_of(favorite), (Vector<Tab*> { &favorite, &today }));
+
+    close_window_and_wait(window);
+    MUST(store.remove_space(space_id));
+    remove_all_sidebar_items();
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_pinned_tab_is_in_a_split_of_one_window_only)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& store = Application::sidebar_store();
+    auto& other_window = new_window_with_panes(server, { "/x"sv });
+    auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv });
+    auto& splits = window.elytra_splits();
+    auto& a = *window.tab_at(0);
+    auto& b = *window.tab_at(1);
+    window.pin_tab(a);
+    splits.split(a, b);
+    VERIFY(other_window.tab_count() == 2);
+    auto& tab_in_other_window = *other_window.tab_at(0);
+    EXPECT_EQ(tab_in_other_window.sidebar_item_id(), a.sidebar_item_id());
+    EXPECT(!tab_in_other_window.is_loaded());
+    EXPECT(!other_window.elytra_splits().has_splits());
+    EXPECT(!other_window.tab_widget().tab_bar()->elytra_sections().segment_rect_of_pinned_tab(0).has_value());
+
+    // It is selected and split there on its own.
+    EXPECT(other_window.elytra_splits().split(*other_window.tab_at(1), tab_in_other_window));
+    EXPECT(title_becomes(tab_in_other_window, "/a visible"));
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
+    EXPECT(a.isVisible() && b.isVisible());
+
+    // Unpinned in one window, the item goes in both, and the loaded tabs stay in their splits.
+    other_window.unpin_tab(tab_in_other_window);
+    QTest::qWait(20);
+    EXPECT(store.tabs_in_sidebar_order().is_empty());
+    EXPECT(!a.is_pinned());
+    EXPECT_EQ(splits.panes_of(a), (Vector<Tab*> { &a, &b }));
+    EXPECT_EQ(other_window.elytra_splits().panes_of(tab_in_other_window).size(), 2u);
+
+    close_window_and_wait(window);
+    close_window_and_wait(other_window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_splits_with_pinned_tabs_come_back_with_their_window)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_panes_server();
+    auto& store = Application::sidebar_store();
+    Vector<RestoredSessionTab> tabs;
+    Optional<SessionWindowId> window_id;
+    Vector<WebView::SidebarItemId> items;
+    {
+        auto& window = new_window_with_panes(server, { "/a"sv, "/b"sv, "/c"sv, "/d"sv, "/e"sv });
+        Vector<Tab*> old_tabs;
+        for (int i = 0; i < window.tab_count(); ++i)
+            old_tabs.append(window.tab_at(i));
+        window.elytra_sidebar().set_tab_favorite(*old_tabs[0], true);
+        window.pin_tab(*old_tabs[1]);
+        window.pin_tab(*old_tabs[2]);
+        window.elytra_splits().split(*old_tabs[3], *old_tabs[1]);
+        window.elytra_splits().split(*old_tabs[2], *old_tabs[0]);
+        window.activate_tab(window.tab_index(old_tabs[4]));
+        items = store.tabs_in_sidebar_order();
+        for (int i = 0; i < window.tab_count(); ++i)
+            tabs.append({ *window.tab_at(i)->session_tab_id(), window.tab_at(i)->url(), window.tab_at(i)->is_pinned() });
+        window_id = window.session_window_id();
+        close_window_and_wait(window);
+    }
+
+    auto* window = new BrowserWindow({}, BrowserWindow::IsPopupWindow::No, WebView::IsPrivate::No, {}, window_id);
+    window->restore_tabs(tabs, 4);
+    window->resize(1200, 800);
+    window->show();
+    auto& splits = window->elytra_splits();
+    VERIFY(QTest::qWaitFor([&] { return splits.has_splits(); }));
+    EXPECT_EQ(store.tabs_in_sidebar_order(), items);
+    EXPECT_EQ(window->tab_count(), 5);
+    auto& favorite = *window->tab_at(0);
+    auto& b = *window->tab_at(1);
+    auto& c = *window->tab_at(2);
+    auto& d = *window->tab_at(3);
+    EXPECT(!favorite.is_loaded() && !b.is_loaded() && !c.is_loaded() && !d.is_loaded());
+    EXPECT_EQ(splits.panes_of(d), (Vector<Tab*> { &d, &b }));
+    EXPECT_EQ(splits.panes_of(c), (Vector<Tab*> { &c, &favorite }));
+    window->activate_tab(1);
+    EXPECT(title_becomes(b, "/b visible"));
+    EXPECT(title_becomes(d, "/d visible"));
+    EXPECT(!favorite.is_loaded());
+    EXPECT(b.is_pinned() && window->elytra_sidebar().tab_is_favorite(favorite));
+
+    close_window_and_wait(*window);
+    remove_all_sidebar_items();
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
 
