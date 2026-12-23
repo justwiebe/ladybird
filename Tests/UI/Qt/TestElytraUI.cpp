@@ -18,6 +18,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
@@ -43,6 +44,8 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QPushButton>
+#include <QScreen>
 #include <QTimer>
 #include <QToolButton>
 #include <QtCore/qtestsupport_core.h>
@@ -623,8 +626,12 @@ static ElytraCommandBar& open_command_bar(BrowserWindow& window)
 static void close_window_and_wait(BrowserWindow& window)
 {
     QPointer<BrowserWindow> pointer = &window;
-    window.close();
-    VERIFY(QTest::qWaitFor([&] { return !pointer; }));
+    // NB: A page that starts to load as its window closes keeps the window open, as a new tab does shortly after it opens.
+    VERIFY(QTest::qWaitFor([&] {
+        if (pointer)
+            pointer->close();
+        return !pointer;
+    }));
 }
 
 // NB: A window of an earlier test that closes late can take the activation away, and the offscreen platform doesn't give
@@ -2326,6 +2333,430 @@ TEST_CASE(elytra_peek_covers_only_the_pane_it_was_opened_from)
     window.elytra_peek().request_close_shown();
     EXPECT(QTest::qWaitFor([&] { return window.front_tab() == &links; }));
 
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+static Vector<BrowserWindow*> mini_windows()
+{
+    Vector<BrowserWindow*> windows;
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = as_if<BrowserWindow>(widget); window && window->is_elytra_mini_window() && !window->is_window_close_approved())
+            windows.append(window);
+    }
+    return windows;
+}
+
+static void wait_until_active(BrowserWindow& window)
+{
+    VERIFY(QTest::qWaitFor([&] {
+        if (window.isActiveWindow() && Application::the().active_window_if_any() == &window)
+            return true;
+        window.activateWindow();
+        return false;
+    }));
+}
+
+static BrowserWindow& open_link_in_mini_window(URL::URL const& url, QString const& title)
+{
+    VERIFY(ElytraMiniWindow::open_external_link(url));
+    auto& window = *Application::the().active_window_if_any();
+    VERIFY(window.is_elytra_mini_window());
+    wait_for_page(*window.current_tab(), title);
+    wait_until_active(window);
+    return window;
+}
+
+static void press_key_in_page(Tab& tab, int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    tab.view().setFocus();
+    QKeyEvent press(QEvent::KeyPress, key, modifiers);
+    QApplication::sendEvent(&tab.view(), &press);
+}
+
+static QPushButton& mini_window_button(BrowserWindow& window)
+{
+    auto* button = window.findChild<QPushButton*>("LadybirdElytraMiniWindowOpenButton");
+    VERIFY(button);
+    return *button;
+}
+
+TEST_CASE(elytra_link_from_another_app_opens_in_a_mini_window)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto& session = Application::session_store(WebView::IsPrivate::No);
+    auto closed_units = session.recently_closed_units(100).size();
+
+    auto url = server.url("127.0.0.1"sv, "/plain?mini"sv);
+    auto& mini_window = open_link_in_mini_window(url, "Plain");
+    auto& tab = *mini_window.current_tab();
+    EXPECT_EQ(tab.url(), url);
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT_EQ(mini_window.tab_count(), 1);
+
+    // It has a header over the page, and neither a sidebar nor a tab strip nor a bookmarks bar.
+    auto& toolbar = mini_window.toolbar();
+    auto& button = mini_window_button(mini_window);
+    EXPECT(toolbar.isVisible() && button.isVisible());
+    EXPECT(toolbar.isAncestorOf(&button));
+    EXPECT(tab.location_edit().isVisible());
+    EXPECT_EQ(toolbar.mapTo(&mini_window, QPoint(0, 0)).y(), 0);
+    EXPECT_EQ(tab.mapTo(&mini_window, QPoint(0, 0)).x(), 0);
+    EXPECT_EQ(tab.width(), mini_window.width());
+    EXPECT(tab.mapTo(&mini_window, QPoint(0, 0)).y() >= toolbar.height());
+    EXPECT(!mini_window.tab_widget().tab_bar()->isVisible());
+    EXPECT(!mini_window.bookmarks_bar().isVisible());
+    EXPECT(!mini_window.elytra_sidebar().is_active());
+    EXPECT(!mini_window.elytra_splits().is_available());
+    EXPECT_EQ(button.text(), QString("Open in %1").arg(qstring_from_ak_string(Application::sidebar_store().space(window.elytra_spaces().current_space_id())->name)));
+
+    // It stays centered on the screen, and the next one opens beside it.
+    auto available_geometry = mini_window.screen()->availableGeometry();
+    EXPECT((mini_window.geometry().center() - available_geometry.center()).manhattanLength() <= 2);
+    auto& second_mini_window = open_link_in_mini_window(url, "Plain");
+    EXPECT(&second_mini_window != &mini_window);
+    EXPECT(second_mini_window.pos() != mini_window.pos());
+    close_window_and_wait(second_mini_window);
+
+    // It is in no session, but its visits are in the history.
+    EXPECT(!mini_window.session_window_id().has_value());
+    EXPECT(!tab.session_tab_id().has_value());
+    EXPECT(QTest::qWaitFor([&] { return !Application::history_store().list_entries("mini"_string).is_empty(); }));
+
+    // Nothing in it can be pinned, and its layout stays as it is in another one.
+    mini_window.pin_tab(tab);
+    EXPECT(!tab.is_pinned());
+    EXPECT(Application::sidebar_store().is_empty());
+    mini_window.toggle_sidebar();
+    EXPECT(Application::settings().tab_settings().vertical_tabs_expanded);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    EXPECT(!mini_window.tab_widget().tab_bar()->isVisible());
+    EXPECT_EQ(button.text(), "Open as Tab");
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+
+    close_window_and_wait(mini_window);
+    EXPECT_EQ(session.recently_closed_units(100).size(), closed_units);
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_links_from_other_apps_open_as_tabs_when_turned_off)
+{
+    auto url = parse_url("https://example.invalid/"sv);
+    EXPECT(!ElytraMiniWindow::open_external_link(url));
+
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    EXPECT(!ElytraMiniWindow::open_external_link(parse_url("about:settings"sv)));
+    auto& window = new_active_window({ URL::about_blank() });
+    ElytraCommandBar::for_window(window).open(ElytraCommandBar::Purpose::NewTab);
+    auto& bar = *ElytraCommandBar::existing_for_window(window);
+    type_text(bar.field(), "> open links from other apps");
+    VERIFY(!bar.results().is_empty());
+    EXPECT_EQ(bar.results().first().command_id, "external-links-in-mini-window"sv);
+    press_key(bar.field(), Qt::Key_Return);
+    EXPECT(!Application::settings().tab_settings().elytra_mini_window.opens_external_links);
+    EXPECT(!ElytraMiniWindow::open_external_link(url));
+    EXPECT(mini_windows().is_empty());
+
+    auto tab_settings = Application::settings().tab_settings();
+    tab_settings.elytra_mini_window.opens_external_links = true;
+    Application::settings().set_tab_settings(tab_settings);
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_mini_window_moves_its_live_page_into_the_current_space)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    QPointer<BrowserWindow> mini_window = &open_link_in_mini_window(server.url("127.0.0.1"sv, "/plain"sv), "Plain");
+    auto& tab = *mini_window->current_tab();
+    click_page(tab, Qt::NoModifier, { 0.5, 0.25 });
+    VERIFY(QTest::qWaitFor([&] { return tab.title() == "Clicked"; }));
+
+    press_key_in_page(tab, Qt::Key_Return, Qt::ControlModifier);
+    VERIFY(QTest::qWaitFor([&] { return !mini_window; }));
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT_EQ(window.tab_at(1), &tab);
+    EXPECT_EQ(window.current_tab(), &tab);
+    EXPECT(!tab.is_pinned());
+    EXPECT(tab.session_tab_id().has_value());
+    EXPECT_EQ(window.elytra_spaces().space_of(tab), window.elytra_spaces().current_space_id());
+    EXPECT_EQ(Application::the().active_window_if_any(), &window);
+
+    // The page is still the one that was clicked, and it still works.
+    EXPECT_EQ(tab.title(), "Clicked");
+    EXPECT(QTest::qWaitFor([&] { return tab.view().isVisible() && tab.location_edit().isVisible(); }));
+    click_page(tab, Qt::NoModifier, { 0.5, 0.75 });
+    EXPECT(QTest::qWaitFor([&] { return tab.url() == server.url("127.0.0.1"sv, "/plain?next"sv); }));
+    wait_for_page(tab, "Plain");
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_mini_window_moves_its_page_into_another_space)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& store = Application::sidebar_store();
+    auto first_space = store.first_space_id();
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto* first_tab = window.current_tab();
+    QPointer<BrowserWindow> mini_window = &open_link_in_mini_window(server.url("127.0.0.1"sv, "/plain"sv), "Plain");
+    auto* spaces_button = mini_window->findChild<QPushButton*>("LadybirdElytraMiniWindowSpacesButton");
+    VERIFY(spaces_button);
+    EXPECT(!spaces_button->isVisible());
+    auto work = MUST(store.add_space("Work & Play"_string, {}, WebView::ColorTheme::Lagoon));
+    Application::the().sidebar_items_changed();
+    EXPECT(QTest::qWaitFor([&] { return spaces_button->isVisible(); }));
+
+    // The button names the space that the window with tabs shows.
+    window.elytra_spaces().switch_to_space(work);
+    EXPECT_EQ(mini_window_button(*mini_window).text(), "Open in Work && Play");
+    window.elytra_spaces().switch_to_space(first_space);
+
+    // The menu beside it has the other spaces.
+    auto* tab = mini_window->current_tab();
+    QTimer::singleShot(0, spaces_button, [spaces_button] { spaces_button->click(); });
+    QMenu* menu = nullptr;
+    VERIFY(QTest::qWaitFor([&] {
+        menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        return menu != nullptr;
+    }));
+    VERIFY(menu->actions().size() == 1);
+    EXPECT_EQ(menu->actions().first()->text(), "Open in Work && Play");
+    auto* action = menu->actions().first();
+    menu->close();
+    action->trigger();
+
+    VERIFY(QTest::qWaitFor([&] { return !mini_window; }));
+    EXPECT_EQ(window.elytra_spaces().current_space_id(), work);
+    EXPECT_EQ(window.current_tab(), tab);
+    EXPECT_EQ(window.elytra_spaces().space_of(*tab), work);
+    EXPECT(window.elytra_spaces().tab_is_hidden(*first_tab));
+    // NB: The space had a tab from when it was shown above.
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT_EQ(tab->title(), "Plain");
+    EXPECT(QTest::qWaitFor([&] { return tab->view().isVisible(); }));
+
+    window.elytra_spaces().delete_space(work, ElytraSpaces::Confirm::No);
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_mini_window_opens_a_window_for_its_page_if_there_is_none)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto& store = Application::sidebar_store();
+    auto work = MUST(store.add_space("Work"_string, {}, WebView::ColorTheme::Lagoon));
+    // NB: Windows of earlier tests may still be open.
+    Vector<QPointer<BrowserWindow>> other_windows;
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* other_window = as_if<BrowserWindow>(widget))
+            other_windows.append(other_window);
+    }
+    for (auto const& other_window : other_windows) {
+        if (other_window)
+            close_window_and_wait(*other_window);
+    }
+    auto server = page_of_links_server();
+    QPointer<BrowserWindow> mini_window = &open_link_in_mini_window(server.url("127.0.0.1"sv, "/plain"sv), "Plain");
+    VERIFY(!ElytraMiniWindow::window_with_tabs(mini_window));
+    EXPECT(!Application::the().non_private_window_if_any());
+    auto* tab = mini_window->current_tab();
+
+    mini_window->elytra_mini_window()->open_in_space(work);
+    auto* window = Application::the().active_window_if_any();
+    VERIFY(window && window != mini_window);
+    EXPECT(!window->is_elytra_mini_window());
+    VERIFY(QTest::qWaitFor([&] { return !mini_window && window->isVisible() && window->elytra_sidebar().is_active(); }));
+    QTest::qWait(50);
+    EXPECT_EQ(window->tab_count(), 1);
+    EXPECT_EQ(window->current_tab(), tab);
+    EXPECT_EQ(window->elytra_spaces().current_space_id(), work);
+    EXPECT_EQ(window->elytra_spaces().space_of(*tab), work);
+    EXPECT(window->elytra_spaces().hidden_tabs().is_empty());
+    EXPECT(tab->session_tab_id().has_value());
+
+    window->elytra_spaces().delete_space(work, ElytraSpaces::Confirm::No);
+    close_window_and_wait(*window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_tabs_from_a_mini_window_open_in_the_window_with_tabs)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto& mini_window = open_link_in_mini_window(server.url("127.0.0.1"sv, "/new-tab"sv), "Links");
+
+    click_page(*mini_window.current_tab());
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 2; }));
+    EXPECT_EQ(mini_window.tab_count(), 1);
+    EXPECT_EQ(window.current_tab(), window.tab_at(1));
+    wait_for_page(*window.current_tab(), "Plain");
+    EXPECT(QTest::qWaitFor([&] { return window.isActiveWindow(); }));
+
+    // A tab in the background leaves the mini window in front.
+    wait_until_active(mini_window);
+    click_page(*mini_window.current_tab(), Qt::ControlModifier);
+    VERIFY(QTest::qWaitFor([&] { return window.tab_count() == 3; }));
+    EXPECT_EQ(window.current_tab(), window.tab_at(1));
+    EXPECT_EQ(Application::the().active_window_if_any(), &mini_window);
+
+    // Ctrl/Cmd+T opens the Command Bar there.
+    auto* action = action_with_shortcut(mini_window, QKeySequence(Qt::CTRL | Qt::Key_T));
+    VERIFY(action);
+    action->trigger();
+    VERIFY(QTest::qWaitFor([&] {
+        auto* bar = ElytraCommandBar::existing_for_window(window);
+        return bar && bar->isVisible();
+    }));
+    EXPECT(!ElytraCommandBar::existing_for_window(mini_window));
+    EXPECT_EQ(ElytraCommandBar::existing_for_window(window)->purpose(), ElytraCommandBar::Purpose::NewTab);
+    ElytraCommandBar::existing_for_window(window)->close();
+
+    // No tab moves into a mini window.
+    window.move_tab_to_window(0, mini_window, 0);
+    EXPECT_EQ(window.tab_count(), 3);
+    EXPECT_EQ(mini_window.tab_count(), 1);
+
+    // Without a window with tabs, one opens.
+    close_window_and_wait(window);
+    wait_until_active(mini_window);
+    auto& tab = mini_window.new_tab_from_url(URL::about_blank(), Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::end());
+    auto* new_window = as_if<BrowserWindow>(tab.window());
+    VERIFY(new_window && new_window != &mini_window);
+    EXPECT_EQ(Application::the().active_window_if_any(), &mini_window);
+    EXPECT(new_window->isVisible());
+
+    close_window_and_wait(mini_window);
+    close_window_and_wait(*new_window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_mini_window_closes_with_escape_and_the_close_shortcut)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto url = server.url("127.0.0.1"sv, "/plain"sv);
+    QPointer<BrowserWindow> mini_window = &open_link_in_mini_window(url, "Plain");
+    auto& tab = *mini_window->current_tab();
+
+    // The find bar comes first.
+    Application::the().find_in_page_action()->trigger();
+    auto* find_bar = tab.findChild<FindInPageWidget*>();
+    VERIFY(find_bar && find_bar->isVisible());
+    press_key_in_page(tab, Qt::Key_Escape);
+    EXPECT(QTest::qWaitFor([&] { return !find_bar->isVisible(); }));
+    QTest::qWait(50);
+    VERIFY(mini_window);
+
+    // In full screen, the page has the window for itself.
+    mini_window->fullscreen_mode().enter(&tab);
+    EXPECT(QTest::qWaitFor([&] { return !mini_window->toolbar().isVisible(); }));
+    mini_window->fullscreen_mode().exit(FullscreenMode::ExitInitiatedBy::UI);
+    EXPECT(QTest::qWaitFor([&] { return mini_window->toolbar().isVisible(); }));
+    EXPECT(!mini_window->tab_widget().tab_bar()->isVisible());
+
+    mini_window->resize(700, 500);
+    press_key_in_page(tab, Qt::Key_Escape);
+    VERIFY(QTest::qWaitFor([&] { return !mini_window; }));
+
+    // The next one has the size that the last one had. The windows with tabs keep theirs.
+    mini_window = &open_link_in_mini_window(url, "Plain");
+    EXPECT_EQ(mini_window->size(), QSize(700, 500));
+    EXPECT(Application::settings().window_settings().size.width() != 700);
+    auto* close_action = action_with_shortcut(*mini_window, QKeySequence(Qt::CTRL | Qt::Key_W));
+    VERIFY(close_action);
+    close_action->trigger();
+    VERIFY(QTest::qWaitFor([&] { return !mini_window; }));
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+}
+
+TEST_CASE(elytra_new_mini_window_starts_with_the_command_bar)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto* action = action_with_shortcut(window, QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_N));
+    VERIFY(action);
+    action->trigger();
+    auto* mini_window = Application::the().active_window_if_any();
+    VERIFY(mini_window && mini_window->is_elytra_mini_window());
+    VERIFY(QTest::qWaitFor([&] {
+        mini_window->activateWindow();
+        auto* bar = ElytraCommandBar::existing_for_window(*mini_window);
+        return bar && bar->isVisible();
+    }));
+    auto& bar = *ElytraCommandBar::existing_for_window(*mini_window);
+    EXPECT_EQ(bar.purpose(), ElytraCommandBar::Purpose::EditLocation);
+    EXPECT(bar.field().text().isEmpty());
+
+    // What is typed loads in the mini window.
+    auto url = server.url("127.0.0.1"sv, "/plain"sv);
+    type_text(bar.field(), qstring_from_ak_string(url.serialize()));
+    press_key(bar.field(), Qt::Key_Return);
+    wait_for_page(*mini_window->current_tab(), "Plain");
+    EXPECT_EQ(window.tab_count(), 1);
+
+    // Ctrl/Cmd+L edits its address, with commands of its own.
+    wait_until_active(*mini_window);
+    auto* location_action = action_with_shortcut(*mini_window, QKeySequence(Qt::CTRL | Qt::Key_L));
+    VERIFY(location_action);
+    location_action->trigger();
+    VERIFY(bar.isVisible());
+    EXPECT_EQ(bar.field().text(), qstring_from_ak_string(url.serialize()));
+    bar.field().clear();
+    type_text(bar.field(), "> pin tab");
+    EXPECT(!any_of(bar.results(), [](auto const& result) { return result.command_id == "pin-tab"sv; }));
+    bar.field().clear();
+    type_text(bar.field(), "> open in");
+    VERIFY(!bar.results().is_empty());
+    auto space_id = window.elytra_spaces().current_space_id();
+    EXPECT_EQ(bar.results().first().command_id, MUST(String::formatted("open-in-space:{}", space_id)));
+    press_key(bar.field(), Qt::Key_Return);
+    VERIFY(QTest::qWaitFor([&] { return mini_windows().is_empty(); }));
+    EXPECT_EQ(window.tab_count(), 2);
+    EXPECT_EQ(window.current_tab()->url(), url);
+
+    close_window_and_wait(window);
+    set_sidebar_layout(WebView::SidebarLayout::Classic);
+    for (auto* top_level_widget : QApplication::topLevelWidgets()) {
+        if (auto* other_window = as_if<BrowserWindow>(top_level_widget))
+            EXPECT(!action_with_shortcut(*other_window, QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_N)));
+    }
+}
+
+TEST_CASE(elytra_mini_window_of_a_private_window_is_private)
+{
+    set_sidebar_layout(WebView::SidebarLayout::Elytra);
+    auto server = page_of_links_server();
+    auto& window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv));
+    auto& private_window = new_window_with_page(server.url("127.0.0.1"sv, "/same-site"sv), WebView::IsPrivate::Yes);
+
+    // A link from another app is never private.
+    auto& mini_window = open_link_in_mini_window(server.url("127.0.0.1"sv, "/plain"sv), "Plain");
+    EXPECT_EQ(mini_window.is_private(), WebView::IsPrivate::No);
+    EXPECT_EQ(ElytraMiniWindow::window_with_tabs(&mini_window), &window);
+    close_window_and_wait(mini_window);
+
+    wait_until_active(private_window);
+    QPointer<BrowserWindow> private_mini_window = &ElytraMiniWindow::open(server.url("127.0.0.1"sv, "/plain?private-mini"sv), private_window.is_private());
+    auto* tab = private_mini_window->current_tab();
+    wait_for_page(*tab, "Plain");
+    EXPECT_EQ(mini_window_button(*private_mini_window).text(), "Open as Tab");
+    private_mini_window->elytra_mini_window()->open_in_space();
+    VERIFY(QTest::qWaitFor([&] { return !private_mini_window; }));
+    EXPECT_EQ(private_window.current_tab(), tab);
+    EXPECT_EQ(window.tab_count(), 1);
+    EXPECT(Application::history_store().list_entries("private-mini"_string).is_empty());
+
+    close_window_and_wait(private_window);
     close_window_and_wait(window);
     set_sidebar_layout(WebView::SidebarLayout::Classic);
 }
