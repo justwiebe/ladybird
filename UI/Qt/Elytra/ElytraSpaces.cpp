@@ -8,6 +8,7 @@
 #include <AK/TemporaryChange.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarSections.h>
 #include <UI/Qt/Elytra/ElytraSpaceSwitcher.h>
@@ -139,7 +140,7 @@ ElytraSpaces::ElytraSpaces(BrowserWindow& window)
     m_hidden_tab_holder->hide();
 
     // A new window shows the space of the window it was opened from, until it learns of its own, if it has one.
-    if (auto* active_window = Application::the().active_window_if_any(); active_window && active_window != &window)
+    if (auto* active_window = ElytraMiniWindow::window_with_tabs(Application::the().active_window_if_any()); active_window && active_window != &window)
         m_current_space = active_window->elytra_spaces().current_space_id();
     if (!store().has_space(m_current_space))
         m_current_space = store().first_space_id();
@@ -635,8 +636,32 @@ void ElytraSpaces::move_tab_to_space(Tab& tab, WebView::SidebarSpaceId space_id)
     show_current_space(true);
 }
 
+void ElytraSpaces::take_tab_of_window(BrowserWindow& source, Tab& tab, Optional<WebView::SidebarSpaceId> space_id)
+{
+    if (m_window.tab_count() == 0) {
+        if (space_id.has_value() && store().has_space(*space_id))
+            m_current_space = *space_id;
+    } else if (is_active() && !m_initialized) {
+        initialize();
+    }
+
+    auto shows_space = !is_active() || !space_id.has_value() || !store().has_space(*space_id) || *space_id == m_current_space;
+    source.move_tab_to_window(source.tab_index(&tab), m_window, m_window.tab_count(), shows_space ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No);
+    auto index = m_window.tab_index(&tab);
+    if (index < 0)
+        return;
+    m_window.tab_favicon_changed(index, tab.favicon());
+    if (shows_space)
+        return;
+
+    move_tab_to_space(tab, *space_id);
+    m_last_active_tabs.set(*space_id, &tab);
+    switch_to_space(*space_id);
+}
+
 void ElytraSpaces::update_chrome()
 {
+    ElytraMiniWindow::update_all();
     auto active = is_active();
     Optional<WebView::ColorTheme> tint;
     if (active) {

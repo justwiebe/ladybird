@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/Function.h>
 #include <AK/Optional.h>
 #include <LibWebView/Settings.h>
 
@@ -40,6 +41,11 @@ public:
     virtual ~ElytraSidebarChrome() override;
 
     void set_sidebar_layout(WebView::SidebarLayout);
+    // A mini window has neither a sidebar nor a tab strip, whatever the layout: its toolbar is its header, above the page.
+    void set_mini_window();
+    bool is_mini_window() const { return m_is_mini_window; }
+    // As the toolbar's row is laid out anew.
+    Function<void()> on_toolbar_laid_out;
     // The Elytra layout is a preset of everything in the sidebar, which the settings make sure of. Until they all reach
     // the tab widget, it is the layout that they make.
     bool is_elytra_layout() const;
@@ -97,6 +103,7 @@ private:
     // The sidebar is open, and docked beside the page unless it is hidden. Then, it slides out over the page as the hover
     // expansion of the other layouts' rail.
     bool m_is_active { false };
+    bool m_is_mini_window { false };
     bool m_sidebar_hidden { false };
     bool m_native_window_controls_hidden { false };
 };

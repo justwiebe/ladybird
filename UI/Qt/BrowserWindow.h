@@ -51,6 +51,7 @@ class WebContentView;
 class BrowserWindow;
 class DevToolsBanner;
 // Elytra:
+class ElytraMiniWindow;
 class ElytraPeek;
 class ElytraSidebar;
 class ElytraSpaces;
@@ -151,6 +152,8 @@ public:
     enum class IsPopupWindow {
         No,
         Yes,
+        // Elytra: See ElytraMiniWindow.
+        Mini,
     };
     class TabLocation {
         friend class BrowserWindow;
@@ -230,6 +233,8 @@ public:
     ElytraSpaces& elytra_spaces() const { return *m_elytra_spaces; }
     ElytraPeek& elytra_peek() const { return *m_elytra_peek; }
     ElytraSplits& elytra_splits() const { return *m_elytra_splits; }
+    bool is_elytra_mini_window() const { return m_is_popup_window == IsPopupWindow::Mini; }
+    ElytraMiniWindow* elytra_mini_window() const { return m_elytra_mini_window; }
     // The tab whose page is in front, which the browser's commands act on: the Peek over the current tab, or else the
     // current tab.
     Tab* front_tab() const;
@@ -408,10 +413,12 @@ private:
     void pinned_state_changed(Tab&);
 
     // Elytra:
+    friend class ElytraMiniWindow;
     friend class ElytraPeek;
     friend class ElytraSidebar;
     friend class ElytraSplits;
     Vector<Tab*> elytra_peek_tabs() const;
+    ElytraMiniWindow* m_elytra_mini_window { nullptr };
     ElytraPeek* m_elytra_peek { nullptr };
     ElytraSidebar* m_elytra_sidebar { nullptr };
     ElytraSpaces* m_elytra_spaces { nullptr };

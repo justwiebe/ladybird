@@ -4907,6 +4907,9 @@ int TabWidget::vertical_tabs_layout_width() const
 
 bool TabWidget::should_show_window_controls_in_tab_toolbar() const
 {
+    // Elytra: The toolbar is the header of a mini window.
+    if (m_elytra_chrome->is_mini_window())
+        return m_window_controls_visible;
     return m_window_controls_visible && m_tab_bar->tab_layout() != TabLayout::Horizontal && !vertical_tabs_hold_window_controls() && !toolbar_is_in_sidebar();
 }
 
@@ -5752,7 +5755,7 @@ void TabWidget::set_extension_side_panel(ExtensionSidePanel* panel)
 
 void TabWidget::update_bookmarks_bar_visibility()
 {
-    m_bookmarks_bar->set_suppressed(bookmarks_are_in_sidebar());
+    m_bookmarks_bar->set_suppressed(bookmarks_are_in_sidebar() || m_elytra_chrome->is_mini_window()); // Elytra: A mini window has no bookmarks bar.
 
     auto index = m_page_column_layout->indexOf(m_bookmarks_bar);
     if (m_bookmarks_bar->shows_over_page() && index != -1)
@@ -6047,7 +6050,8 @@ void TabWidget::update_tab_chrome_visibility()
 {
     auto tab_layout = m_tab_bar->tab_layout();
     auto is_horizontal = tab_layout == TabLayout::Horizontal;
-    auto show_top_row = m_tab_bar_visible && is_horizontal;
+    // Elytra: A mini window has no tab strip.
+    auto show_top_row = m_tab_bar_visible && is_horizontal && !m_elytra_chrome->is_mini_window();
     m_tab_bar_row->setVisible(show_top_row);
     m_toolbar->setVisible(m_tab_bar_visible);
     m_toolbar_placeholder->setVisible(m_tab_bar_visible && m_toolbar_follows_page_column);

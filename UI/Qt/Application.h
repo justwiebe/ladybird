@@ -142,6 +142,8 @@ public:
     WindowConfiguration configuration_for_new_window() const;
     void open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate, Web::HTML::ActivateTab);
     static HubWindow* window_with_hub_key(u64 key);
+    // Elytra: The URLs that the system asked to open before there was a browser to open them.
+    static size_t count_of_links_that_started_the_browser();
     // Does a request of extensions for the tabs and windows, and answers it once it did, after the windows that changed
     // reported to the Hub.
     void do_window_request(WebView::WindowRequest const&, Function<void(Optional<String> error, Optional<u64> window_key)> on_done);
@@ -487,6 +489,7 @@ private:
     // Elytra:
     QAction* m_toggle_pin_tab_action { nullptr };
     QAction* m_command_bar_action { nullptr };
+    QAction* m_new_mini_window_action { nullptr };
     QAction* m_toggle_menu_bar_action { nullptr };
 
     QAction* m_find_in_page_action { nullptr };

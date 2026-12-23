@@ -185,6 +185,9 @@ void ElytraSidebar::pin_tab_in_sidebar(Tab& tab, WebView::SidebarLocation locati
 
 bool ElytraSidebar::pin_tab_as_item(Tab& tab)
 {
+    // NB: Nothing in a mini window is pinned, so this leaves the tab as it is.
+    if (m_window.is_elytra_mini_window())
+        return true;
     if (!is_active() || m_is_syncing_with_sidebar_store || tab.sidebar_item_id().has_value())
         return false;
     pin_tab_in_sidebar(tab, m_window.elytra_spaces().pinned_location(), {});

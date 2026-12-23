@@ -136,6 +136,15 @@ void ElytraSidebarChrome::set_sidebar_layout(WebView::SidebarLayout layout)
     m_tab_widget.rebuild_layout();
 }
 
+void ElytraSidebarChrome::set_mini_window()
+{
+    if (m_is_mini_window)
+        return;
+    m_is_mini_window = true;
+    m_tab_widget.m_toolbar->set_vertical_tabs_enabled(false);
+    m_tab_widget.rebuild_layout();
+}
+
 bool ElytraSidebarChrome::is_elytra_layout() const
 {
     return m_sidebar_layout == WebView::SidebarLayout::Elytra && m_tab_widget.m_vertical_tabs_enabled && m_tab_widget.m_everything_in_sidebar;
@@ -358,10 +367,13 @@ QColor ElytraSidebarChrome::page_edge_divider(QColor divider) const
     return divider;
 }
 
-// The sidebar's footer holds only the space switcher, which leaves the feedback button to the Help menu.
+// The sidebar's footer holds only the space switcher, which leaves the feedback button to the Help menu. So does the
+// header of a mini window.
 void ElytraSidebarChrome::update_toolbar()
 {
-    m_tab_widget.m_toolbar->set_feedback_button_allowed(!is_elytra_layout());
+    m_tab_widget.m_toolbar->set_feedback_button_allowed(!is_elytra_layout() && !m_is_mini_window);
+    if (on_toolbar_laid_out)
+        on_toolbar_laid_out();
 }
 
 // The footer holds only the space switcher, so the all-tabs button is hidden. Its shortcut and menu item still show the

@@ -70,6 +70,7 @@
 #include <UI/Qt/CompositorLayersWindow.h>
 #include <UI/Qt/DownloadsPage.h>
 // Elytra:
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSplits.h>
@@ -353,6 +354,12 @@ static Vector<BrowserWindow*> visible_browser_windows_active_first(BrowserWindow
 // Whether this process is a browser by now, rather than a launch that may still hand over to another browser and end.
 static bool s_browser_has_started = false;
 static Vector<ByteString> s_urls_opened_before_browser_started;
+
+// Elytra:
+size_t Application::count_of_links_that_started_the_browser()
+{
+    return s_urls_opened_before_browser_started.size();
+}
 
 class LadybirdQApplication : public QApplication {
 public:
@@ -1733,11 +1740,12 @@ void Application::open_startup_tabs(BrowserWindow& window, Vector<URL::URL> cons
 
 BrowserWindow* Application::non_private_window_if_any() const
 {
-    if (m_active_window && m_active_window->is_private() == WebView::IsPrivate::No)
-        return m_active_window;
+    // Elytra: A mini window takes no tabs.
+    if (auto* window = ElytraMiniWindow::window_with_tabs(m_active_window); window && window->is_private() == WebView::IsPrivate::No)
+        return window;
 
     for (auto* widget : QApplication::topLevelWidgets()) {
-        if (auto* window = as_if<BrowserWindow>(widget); window && window->is_private() == WebView::IsPrivate::No)
+        if (auto* window = as_if<BrowserWindow>(widget); window && window->is_private() == WebView::IsPrivate::No && !window->is_elytra_mini_window())
             return window;
     }
 
@@ -1746,7 +1754,8 @@ BrowserWindow* Application::non_private_window_if_any() const
 
 WindowConfiguration Application::configuration_for_new_window() const
 {
-    if (auto* previous_active_window = active_window_if_any(); previous_active_window && previous_active_window->isVisible()) {
+    // Elytra: A window with tabs doesn't take after a mini window.
+    if (auto* previous_active_window = ElytraMiniWindow::window_with_tabs(active_window_if_any()); previous_active_window && previous_active_window->isVisible()) {
         return {
             .x = previous_active_window->pos().x() + new_window_cascade_offset,
             .y = previous_active_window->pos().y() + new_window_cascade_offset,
@@ -1903,7 +1912,8 @@ Tab* Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
 
     auto unit = closed_unit.value().release_value();
 
-    auto* window = target_window;
+    // Elytra:
+    auto* window = ElytraMiniWindow::window_with_tabs(target_window);
     bool restoring_to_source_window = false;
     if (!unit.was_window && unit.source_window_id.has_value()) {
         for (auto* widget : QApplication::topLevelWidgets()) {
@@ -3221,6 +3231,8 @@ bool Application::supports_system_menu_bar() const
 void Application::set_active_window(BrowserWindow& window)
 {
     m_active_window = &window;
+    // Elytra:
+    ElytraMiniWindow::window_was_activated(window);
     // The sidebar's menu item tells the active window's state.
     update_vertical_tabs_action();
 }

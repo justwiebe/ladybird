@@ -67,6 +67,9 @@ public:
     bool tab_is_hidden(Tab const&) const;
     Vector<Tab*> hidden_tabs() const;
     void move_tab_to_space(Tab&, WebView::SidebarSpaceId);
+    // The live tab of another window, such as a mini window, becomes the last of the space's Today tabs, and is shown. A
+    // window that is still without tabs starts on the space.
+    void take_tab_of_window(BrowserWindow& source, Tab&, Optional<WebView::SidebarSpaceId>);
     // The tabs that were selected in the window, the last one first. This is kept in memory only.
     Vector<Tab*> recently_used_tabs() const;
 

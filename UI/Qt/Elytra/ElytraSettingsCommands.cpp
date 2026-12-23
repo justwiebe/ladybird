@@ -135,6 +135,16 @@ static void add_switches(WebView::ElytraCommandRegistry& registry, BrowserWindow
     });
 }
 
+static void add_mini_window_switch(WebView::ElytraCommandRegistry& registry)
+{
+    auto tab_settings = Application::settings().tab_settings();
+    add_switch(registry, "external-links-in-mini-window"sv, "Open Links From Other Apps in a Mini Window"sv, strings({ "external"sv, "default browser"sv }), tab_settings.elytra_mini_window.opens_external_links, [] {
+        auto tab_settings = Application::settings().tab_settings();
+        tab_settings.elytra_mini_window.opens_external_links = !tab_settings.elytra_mini_window.opens_external_links;
+        Application::settings().set_tab_settings(tab_settings);
+    });
+}
+
 void open_elytra_settings_section(StringView fragment)
 {
     auto url = URL::Parser::basic_parse(MUST(String::formatted("about:settings#{}", fragment)));
@@ -170,6 +180,7 @@ void add_elytra_settings_commands(WebView::ElytraCommandRegistry& registry, Brow
 {
     add_appearance_commands(registry);
     add_switches(registry, window);
+    add_mini_window_switch(registry);
     add_settings_sections(registry);
 }
 

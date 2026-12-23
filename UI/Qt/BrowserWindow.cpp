@@ -27,6 +27,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/DevToolsBanner.h>
 // Elytra:
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
@@ -437,7 +438,8 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     // A restored window keeps the session row the store re-adopted for it.
     if (restored_session_window_id.has_value())
         m_session_window_id = restored_session_window_id;
-    else
+    // Elytra: A mini window is in no session.
+    else if (!is_elytra_mini_window())
         register_window_with_session_store();
 
 #if defined(AK_OS_MACOS)
@@ -541,6 +543,8 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
     m_elytra_spaces = new ElytraSpaces(*this);
     m_elytra_splits = new ElytraSplits(*this);
     m_elytra_peek = new ElytraPeek(*this);
+    if (is_elytra_mini_window())
+        m_elytra_mini_window = new ElytraMiniWindow(*this);
 
     if (hub_view_id.has_value()) {
         create_new_tab(Web::HTML::ActivateTab::Yes, hub_view_id);
@@ -830,6 +834,12 @@ void BrowserWindow::show_window_context_menu(QPoint global_position)
 
 void BrowserWindow::update_tabs_display()
 {
+    // Elytra: A mini window has a layout of its own.
+    if (is_elytra_mini_window()) {
+        m_tabs_container->elytra_chrome().set_mini_window();
+        return;
+    }
+
     auto const& settings = Application::settings().tab_settings();
 
     // Each window's sidebar stays open or collapsed as the user left it there. The setting is the state a new window
@@ -865,6 +875,10 @@ void BrowserWindow::update_tabs_display()
 
 void BrowserWindow::toggle_sidebar()
 {
+    // Elytra: A mini window has no sidebar.
+    if (is_elytra_mini_window())
+        return;
+
     m_sidebar_expanded = !m_sidebar_expanded;
     m_tabs_container->set_vertical_tabs_expanded(m_sidebar_expanded);
     Application::the().update_vertical_tabs_action();
@@ -1030,6 +1044,10 @@ Tab& BrowserWindow::create_restored_tab(RestoredSessionTab const& restored, int 
 
 Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, Optional<u64> hub_view_id)
 {
+    // Elytra: The tabs that open from a mini window go to a window with tabs.
+    if (is_elytra_mini_window() && m_current_tab)
+        return ElytraMiniWindow::window_for_new_tab(*this, activate_tab).create_new_tab(activate_tab, hub_view_id);
+
     cancel_window_close_preflight();
     if (!hub_view_id.has_value())
         return create_new_tab(activate_tab, TabLocation::end());
@@ -1102,12 +1120,20 @@ bool BrowserWindow::has_chrome_in_titlebar()
 
 Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocation location, Optional<SessionStore::ReopenedTab> reopened)
 {
+    // Elytra:
+    if (is_elytra_mini_window() && m_current_tab)
+        return ElytraMiniWindow::window_for_new_tab(*this, activate_tab).create_new_tab(activate_tab, location, AK::move(reopened));
+
     cancel_window_close_preflight();
     return insert_new_tab(*new Tab(this), activate_tab, location, AK::move(reopened));
 }
 
 Tab& BrowserWindow::create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation location)
 {
+    // Elytra:
+    if (is_elytra_mini_window() && m_current_tab)
+        return ElytraMiniWindow::window_for_new_tab(*this, Web::HTML::ActivateTab::No).create_deferred_tab(AK::move(first_load), location);
+
     // NB: The first tab of a window becomes its current tab, which loads at once.
     if (!m_current_tab) {
         auto& tab = create_new_tab(Web::HTML::ActivateTab::Yes, location);
@@ -1351,6 +1377,9 @@ void BrowserWindow::move_tab_to_window(int index, BrowserWindow& target_window, 
     }
 
     if (is_private() != target_window.is_private())
+        return;
+    // Elytra: A mini window has one tab.
+    if (target_window.is_elytra_mini_window())
         return;
 
     cancel_window_close_preflight();
@@ -1835,7 +1864,8 @@ void BrowserWindow::report_window_to_hub(Optional<u64> moved_view_id)
     if (!hub)
         return;
     auto report = report_without_tabs();
-    report.is_popup = m_is_popup_window == IsPopupWindow::Yes;
+    // Elytra: To extensions, a mini window is a popup.
+    report.is_popup = m_is_popup_window != IsPopupWindow::No;
     report.is_closing = m_closing_for_hub;
     report.is_private = m_is_private == WebView::IsPrivate::Yes;
     // NB: The Hub keeps no more tabs of a window than a report holds, so the report holds those that come first.
@@ -2951,6 +2981,9 @@ void BrowserWindow::closeEvent(QCloseEvent* event)
         close_request();
 
     clear_resize_cursor();
+    // Elytra:
+    if (m_elytra_mini_window)
+        m_elytra_mini_window->window_will_close();
 
     auto active_tab_index = m_window_close_active_tab_index.value_or(static_cast<i64>(max(m_tabs_container->current_index(), 0)));
 

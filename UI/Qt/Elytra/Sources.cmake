@@ -2,6 +2,7 @@
 target_sources(ladybird_impl PRIVATE
     Elytra/ElytraCommandBar.cpp
     Elytra/ElytraCommands.cpp
+    Elytra/ElytraMiniWindow.cpp
     Elytra/ElytraPeek.cpp
     Elytra/ElytraSettingsCommands.cpp
     Elytra/ElytraSidebar.cpp

@@ -18,6 +18,7 @@
 #include <UI/Qt/ChromeStyle.h>
 // Elytra:
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/ExtensionShortcut.h>
 #include <UI/Qt/ExtensionWindow.h>
@@ -90,6 +91,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
     file_menu->addAction(m_new_tab_action);
     // Elytra:
     file_menu->addAction(m_command_bar_action);
+    file_menu->addAction(m_new_mini_window_action);
     file_menu->addAction(m_new_window_action);
     file_menu->addAction(m_new_private_window_action);
     file_menu->addAction(m_reopen_recently_closed_tab_action);
@@ -207,6 +209,7 @@ void Application::add_global_application_actions(QWidget& parent)
     // Elytra:
     parent.addAction(m_toggle_pin_tab_action);
     parent.addAction(m_command_bar_action);
+    parent.addAction(m_new_mini_window_action);
     parent.addAction(m_move_focus_action);
     parent.addAction(m_open_file_action);
     parent.addAction(m_open_settings_action);
@@ -507,6 +510,7 @@ void Application::create_application_actions(PageOptions const& options)
     // Elytra:
     m_toggle_pin_tab_action = create_elytra_toggle_pin_tab_action(*m_application_menu_owner);
     m_command_bar_action = create_elytra_command_bar_action(*m_application_menu_owner);
+    m_new_mini_window_action = create_elytra_mini_window_action(*m_application_menu_owner);
 
     m_toggle_sidebar_action = make_action("Show Sidebar"sv, [this]() {
         if (auto* window = active_window_if_any())

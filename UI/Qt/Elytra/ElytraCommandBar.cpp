@@ -13,6 +13,7 @@
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraCommands.h>
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
 #include <UI/Qt/Elytra/ElytraSidebarChrome.h>
 #include <UI/Qt/Elytra/ElytraSpaces.h>
@@ -42,6 +43,8 @@
 #include <QVBoxLayout>
 #include <QWindow>
 #include <QtMath>
+
+#include <memory>
 
 namespace Ladybird {
 
@@ -244,14 +247,18 @@ private:
     Optional<size_t> m_selected;
 };
 
-static bool window_is_in_elytra_layout(BrowserWindow const& window)
+static bool is_elytra_layout_setting()
 {
-    return window.tab_widget().elytra_chrome().is_elytra_layout();
+    auto const& tab_settings = Application::settings().tab_settings();
+    return tab_settings.vertical_tabs_enabled && tab_settings.everything_in_sidebar && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
 }
 
 bool ElytraCommandBar::is_available_in(BrowserWindow const& window)
 {
-    return window_is_in_elytra_layout(window);
+    // NB: A mini window has no sidebar to be in the layout with.
+    if (window.is_elytra_mini_window())
+        return is_elytra_layout_setting();
+    return window.tab_widget().elytra_chrome().is_elytra_layout();
 }
 
 static constexpr auto COMMAND_BAR_OBJECT_NAME = "LadybirdElytraCommandBarPopover";
@@ -856,12 +863,6 @@ bool ElytraCommandBar::eventFilter(QObject* watched, QEvent* event)
     return Popover::eventFilter(watched, event);
 }
 
-static bool is_elytra_layout_setting()
-{
-    auto const& tab_settings = Application::settings().tab_settings();
-    return tab_settings.vertical_tabs_enabled && tab_settings.everything_in_sidebar && tab_settings.sidebar_layout == WebView::SidebarLayout::Elytra;
-}
-
 static QKeySequence command_bar_shortcut()
 {
     return QKeySequence(Qt::CTRL | Qt::Key_T);
@@ -873,11 +874,55 @@ static QKeySequence blank_tab_shortcut()
     return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N);
 }
 
+// A new window isn't active yet, and a popup of a window that isn't doesn't get the keyboard. A window opens one bar at
+// most once it is.
+static void run_once_active(BrowserWindow& window, Function<void()> callback)
+{
+    static constexpr auto PENDING_OPENING_NAME = "LadybirdElytraPendingCommandBar";
+    delete window.findChild<QObject*>(PENDING_OPENING_NAME, Qt::FindDirectChildrenOnly);
+    if (window.isActiveWindow()) {
+        callback();
+        return;
+    }
+
+    auto* pending = new QObject(&window);
+    pending->setObjectName(PENDING_OPENING_NAME);
+    auto shared_callback = std::make_shared<Function<void()>>(AK::move(callback));
+    QObject::connect(qApp, &QGuiApplication::focusWindowChanged, pending, [pending, window = &window, shared_callback](QWindow* focus_window) {
+        if (!focus_window || focus_window != window->windowHandle())
+            return;
+        pending->deleteLater();
+        QTimer::singleShot(0, window, [window, shared_callback] {
+            if (window->isActiveWindow() && !QApplication::activePopupWidget())
+                (*shared_callback)();
+        });
+    });
+    QTimer::singleShot(WINDOW_ACTIVATION_TIMEOUT_MS, pending, &QObject::deleteLater);
+}
+
+// The tabs that a mini window opens are those of the last used window with tabs, so the bar opens there.
+static void open_bar_in_window_with_tabs(BrowserWindow& mini_window, ElytraCommandBar::Purpose purpose)
+{
+    auto* window = ElytraMiniWindow::window_with_tabs(&mini_window);
+    if (!window) {
+        // NB: A new window opens the bar on its new tab.
+        Application::the().open_new_window(mini_window.is_private());
+        return;
+    }
+    window->bring_to_front();
+    run_once_active(*window, [window, purpose] {
+        if (ElytraCommandBar::is_available_in(*window))
+            ElytraCommandBar::for_window(*window).open(purpose);
+    });
+}
+
 QAction* create_elytra_command_bar_action(QObject& parent)
 {
     auto* action = create_action(parent, "Command &Bar…"sv, [] {
         auto* window = Application::the().active_window_if_any();
-        if (window && ElytraCommandBar::is_available_in(*window))
+        if (window && window->is_elytra_mini_window())
+            open_bar_in_window_with_tabs(*window, ElytraCommandBar::Purpose::NewTab);
+        else if (window && ElytraCommandBar::is_available_in(*window))
             ElytraCommandBar::for_window(*window).open(ElytraCommandBar::Purpose::NewTab);
         else if (window)
             window->open_new_tab();
@@ -894,6 +939,7 @@ void update_elytra_command_bar_actions(QAction& command_bar_action, QAction& new
     command_bar_action.setVisible(is_elytra_layout);
     command_bar_action.setShortcut(is_elytra_layout ? command_bar_shortcut() : QKeySequence());
     new_tab_action.setShortcut(is_elytra_layout ? blank_tab_shortcut() : command_bar_shortcut());
+    update_elytra_mini_window_action();
 
     for (auto* widget : QApplication::topLevelWidgets()) {
         if (auto* window = as_if<BrowserWindow>(widget))
@@ -944,6 +990,10 @@ bool open_elytra_command_bar_for_tabs()
     auto* window = window_with_command_bar();
     if (!window)
         return false;
+    if (window->is_elytra_mini_window()) {
+        open_bar_in_window_with_tabs(*window, ElytraCommandBar::Purpose::SearchTabs);
+        return true;
+    }
     ElytraCommandBar::for_window(*window).open(ElytraCommandBar::Purpose::SearchTabs);
     return true;
 }
@@ -987,26 +1037,10 @@ bool open_elytra_command_bar_for_location_editor(Tab& tab)
     auto* window = as_if<BrowserWindow>(tab.window());
     if (!window || !tab.is_loaded() || !ElytraCommandBar::is_available_in(*window) || window->front_tab() != &tab)
         return false;
-    if (window->isActiveWindow()) {
-        open_bar_on_address_of(*window, tab);
-        return true;
-    }
-
-    // A new window isn't active yet, and a popup of a window that isn't doesn't get the keyboard.
-    static constexpr auto PENDING_OPENING_NAME = "LadybirdElytraPendingCommandBar";
-    delete window->findChild<QObject*>(PENDING_OPENING_NAME, Qt::FindDirectChildrenOnly);
-    auto* pending = new QObject(window);
-    pending->setObjectName(PENDING_OPENING_NAME);
-    QObject::connect(qApp, &QGuiApplication::focusWindowChanged, pending, [pending, window, tab = QPointer(&tab)](QWindow* focus_window) {
-        if (!focus_window || focus_window != window->windowHandle())
-            return;
-        pending->deleteLater();
-        QTimer::singleShot(0, window, [window, tab] {
-            if (tab && tab->is_loaded() && window->front_tab() == tab && window->isActiveWindow() && !QApplication::activePopupWidget())
-                open_bar_on_address_of(*window, *tab);
-        });
+    run_once_active(*window, [window, tab = QPointer(&tab)] {
+        if (tab && tab->is_loaded() && window->front_tab() == tab)
+            open_bar_on_address_of(*window, *tab);
     });
-    QTimer::singleShot(WINDOW_ACTIVATION_TIMEOUT_MS, pending, &QObject::deleteLater);
     return true;
 }
 

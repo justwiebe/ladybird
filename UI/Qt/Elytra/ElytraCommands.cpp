@@ -11,6 +11,7 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/Elytra/ElytraCommandBar.h>
 #include <UI/Qt/Elytra/ElytraCommands.h>
+#include <UI/Qt/Elytra/ElytraMiniWindow.h>
 #include <UI/Qt/Elytra/ElytraPeek.h>
 #include <UI/Qt/Elytra/ElytraSettingsCommands.h>
 #include <UI/Qt/Elytra/ElytraSidebar.h>
@@ -88,10 +89,12 @@ static Optional<ActionCommand> elytra_command_for_action(QString const& title)
         return ActionCommand { "pin-tab"sv, {}, { "pin"sv, "unpin"sv } };
     if (title == "Show Bookmarks Bar")
         return ActionCommand { "toggle-bookmarks-bar"sv, {}, { "bookmarks"sv, "bar"sv, "setting"sv }, bookmarks_bar_state() };
+    if (title == "New Mini Window")
+        return ActionCommand { "new-mini-window"sv, {}, { "small"sv, "window"sv, "mini"sv } };
     return {};
 }
 
-static void add_action_commands(WebView::ElytraCommandRegistry& registry, QList<QAction*> const& actions)
+static void add_action_commands(WebView::ElytraCommandRegistry& registry, QList<QAction*> const& actions, BrowserWindow const* window = nullptr)
 {
     for (auto* action : actions) {
         if (!action || action->isSeparator() || action->menu() || !action->isVisible())
@@ -101,6 +104,9 @@ static void add_action_commands(WebView::ElytraCommandRegistry& registry, QList<
             continue;
 
         auto elytra_command = elytra_command_for_action(title);
+        // A mini window has no sidebar, and nothing in it is pinned.
+        if (window && window->is_elytra_mini_window() && elytra_command.has_value() && elytra_command->id.is_one_of("toggle-sidebar"sv, "pin-tab"sv, "toggle-bookmarks-bar"sv))
+            continue;
         auto id = elytra_command.has_value() ? MUST(String::from_utf8(elytra_command->id)) : MUST(String::formatted("action:{}", ak_string_from_qstring(title)));
         WebView::ElytraCommand command {
             .id = move(id),
@@ -228,10 +234,39 @@ static void add_split_commands(WebView::ElytraCommandRegistry& registry, Browser
     add_focus_command("focus-previous-pane"_string, "Focus Previous Pane"_string, ElytraSplits::previous_pane_shortcut(), -1);
 }
 
+static void add_mini_window_commands(WebView::ElytraCommandRegistry& registry, ElytraMiniWindow& mini_window)
+{
+    auto add_command = [&](String id, String title, String shortcut, Optional<WebView::SidebarSpaceId> space_id) {
+        registry.add({
+            .id = move(id),
+            .title = move(title),
+            .keywords = keywords(Array { "tab"sv, "space"sv, "move"sv, "keep"sv }),
+            .shortcut = move(shortcut),
+            .enabled = {},
+            .run = [mini_window = QPointer(&mini_window), space_id] {
+                if (mini_window)
+                    mini_window->open_in_space(space_id);
+            },
+        });
+    };
+    auto shortcut = ak_string_from_qstring(ElytraMiniWindow::open_in_space_shortcut().toString(QKeySequence::NativeText));
+    auto target_space = mini_window.target_space();
+    if (!target_space.has_value()) {
+        add_command("open-mini-window-as-tab"_string, "Open as Tab"_string, move(shortcut), {});
+        return;
+    }
+    for (auto const& space : Application::sidebar_store().spaces()) {
+        add_command(MUST(String::formatted("open-in-space:{}", space.id)), MUST(String::formatted("Open in {}", space.name)),
+            space.id == *target_space ? shortcut : String {}, space.id);
+    }
+}
+
 void populate_elytra_commands(WebView::ElytraCommandRegistry& registry, BrowserWindow& window, ElytraCommandBar& bar)
 {
     registry.clear();
-    add_action_commands(registry, window.actions());
+    if (auto* mini_window = window.elytra_mini_window())
+        add_mini_window_commands(registry, *mini_window);
+    add_action_commands(registry, window.actions(), &window);
     if (auto* inspect_menu = Application::the().inspect_menu())
         add_action_commands(registry, inspect_menu->actions());
     // NB: The History menu also lists pages, which the bar finds as pages.
